@@ -31,17 +31,27 @@ fn alices_nullifier(
     witness.statement(poll_id).unwrap().nullifier
 }
 
+/// One ballot was made on the standard crates and one on Zakura. Each backend must accept what
+/// the other made.
 #[test]
-fn a_saved_ballot_still_counts() {
+fn saved_ballots_from_both_backends_still_count() {
     let (voter_list, round) = poll();
-    let saved = fs::read(frozen_file("alices_ballot.bin")).unwrap();
-    let ballot = Ballot::from_bytes(&saved).unwrap();
-    assert_eq!(ballot.to_bytes().as_slice(), saved);
-    assert_eq!(
-        ballot.check(&round, verifying_key()),
-        Ok(alices_nullifier(&voter_list, &round, 1))
-    );
-    assert_eq!(ballot.vote.fields.option_index, 1);
+    let saved_ballots = [
+        ("alices_ballot.bin", 1, 1),
+        ("alices_ballot_made_on_zakura.bin", 2, 0),
+    ];
+    for (file, question_number, option_index) in saved_ballots {
+        let saved = fs::read(frozen_file(file)).unwrap();
+        let ballot = Ballot::from_bytes(&saved).unwrap();
+        assert_eq!(ballot.to_bytes().as_slice(), saved, "{file}");
+        assert_eq!(
+            ballot.check(&round, verifying_key()),
+            Ok(alices_nullifier(&voter_list, &round, question_number)),
+            "{file}"
+        );
+        assert_eq!(ballot.vote.fields.question_number, question_number);
+        assert_eq!(ballot.vote.fields.option_index, option_index);
+    }
 }
 
 #[test]
@@ -53,19 +63,6 @@ fn a_saved_batch_still_counts() {
     let expected =
         [1, 2, 3].map(|question_number| alices_nullifier(&voter_list, &round, question_number));
     assert_eq!(batch.check(&round, verifying_key()), Ok(expected.to_vec()));
-}
-
-/// The two files above were made on the standard crates, this one on Zakura. Each backend must
-/// accept what the other made.
-#[test]
-fn a_ballot_made_on_zakura_still_counts() {
-    let (voter_list, round) = poll();
-    let saved = fs::read(frozen_file("alices_ballot_made_on_zakura.bin")).unwrap();
-    let ballot = Ballot::from_bytes(&saved).unwrap();
-    assert_eq!(
-        ballot.check(&round, verifying_key()),
-        Ok(alices_nullifier(&voter_list, &round, 2))
-    );
 }
 
 #[cfg(feature = "zakura")]
