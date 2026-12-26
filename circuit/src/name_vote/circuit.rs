@@ -1,0 +1,118 @@
+use core::fmt;
+
+use halo2_gadgets::sinsemilla::chip::SinsemillaChip;
+use halo2_proofs::{
+    circuit::{floor_planner, Layouter, Value},
+    plonk::{self, ConstraintSystem},
+};
+use orchard::keys::SpendValidatingKey;
+use pasta_curves::{group::Curve, pallas};
+
+use super::{
+    checks::{
+        calculate_nullifier, calculate_randomized_key, calculate_voter_entry,
+        calculate_voter_list_root, check_address_is_mine,
+    },
+    shared_values::SharedValues,
+    statement::public_input_row,
+    NameVoteConfig, NameVoteWitness, VOTER_TREE_DEPTH,
+};
+
+pub const CIRCUIT_SIZE_LOG2: u32 = 11;
+
+#[derive(Clone, Default)]
+pub struct NameVoteCircuit {
+    pub spend_validating_key: Value<pallas::Affine>,
+    pub nullifier_deriving_key: Value<pallas::Base>,
+    pub commit_ivk_randomness: Value<pallas::Scalar>,
+    pub randomizer: Value<pallas::Scalar>,
+    pub diversified_base: Value<pallas::Affine>,
+    pub transmission_key: Value<pallas::Affine>,
+    pub name: Value<pallas::Base>,
+    pub is_right_child: [Value<bool>; VOTER_TREE_DEPTH],
+    pub siblings: [Value<pallas::Base>; VOTER_TREE_DEPTH],
+}
+
+impl From<&NameVoteWitness> for NameVoteCircuit {
+    fn from(witness: &NameVoteWitness) -> Self {
+        let viewing_key = &witness.viewing_key;
+        let spend_validating_key = SpendValidatingKey::from(viewing_key.clone());
+        Self {
+            spend_validating_key: Value::known(
+                pallas::Point::from(&spend_validating_key).to_affine(),
+            ),
+            nullifier_deriving_key: Value::known(viewing_key.nk().inner()),
+            commit_ivk_randomness: Value::known(viewing_key.rivk(witness.address_scope).inner()),
+            randomizer: Value::known(witness.randomizer),
+            diversified_base: Value::known(witness.address.g_d().to_affine()),
+            transmission_key: Value::known(witness.address.pk_d().inner().to_affine()),
+            name: Value::known(witness.name),
+            is_right_child: witness.path.is_right_child().map(Value::known),
+            siblings: witness.path.siblings().map(Value::known),
+        }
+    }
+}
+
+impl fmt::Debug for NameVoteCircuit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NameVoteCircuit(hidden)")
+    }
+}
+
+impl plonk::Circuit<pallas::Base> for NameVoteCircuit {
+    type Config = NameVoteConfig;
+    type FloorPlanner = floor_planner::V1;
+
+    fn without_witnesses(&self) -> Self {
+        Self::default()
+    }
+
+    fn configure(meta: &mut ConstraintSystem<pallas::Base>) -> NameVoteConfig {
+        NameVoteConfig::configure(meta)
+    }
+
+    fn synthesize(
+        &self,
+        config: NameVoteConfig,
+        mut layouter: impl Layouter<pallas::Base>,
+    ) -> Result<(), plonk::Error> {
+        SinsemillaChip::load(config.sinsemilla.clone(), &mut layouter)?;
+        let shared = SharedValues::place(self, &config, &mut layouter)?;
+
+        check_address_is_mine(
+            &config,
+            layouter.namespace(|| "address is mine"),
+            &shared,
+            self.commit_ivk_randomness,
+        )?;
+
+        let voter_entry =
+            calculate_voter_entry(&config, layouter.namespace(|| "voter entry"), &shared)?;
+        let voter_list_root = calculate_voter_list_root(
+            &config,
+            layouter.namespace(|| "voter tree"),
+            voter_entry,
+            self.is_right_child,
+            self.siblings,
+        )?;
+
+        let nullifier = calculate_nullifier(&config, layouter.namespace(|| "nullifier"), &shared)?;
+
+        let [randomized_key_x, randomized_key_y] = calculate_randomized_key(
+            &config,
+            layouter.namespace(|| "randomized key"),
+            &shared,
+            self.randomizer,
+        )?;
+
+        for (calculated, row) in [
+            (voter_list_root, public_input_row::VOTER_LIST_ROOT),
+            (nullifier, public_input_row::NULLIFIER),
+            (randomized_key_x, public_input_row::RANDOMIZED_KEY_X),
+            (randomized_key_y, public_input_row::RANDOMIZED_KEY_Y),
+        ] {
+            layouter.constrain_instance(calculated.cell(), config.public_inputs, row)?;
+        }
+        Ok(())
+    }
+}

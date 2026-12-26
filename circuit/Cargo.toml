@@ -1,0 +1,33 @@
+[package]
+name = "zns-voting-circuit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "Zero-knowledge proof that a vote comes from the owner of a listed Zcash name, without saying which one"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zcashme/zns-voting"
+readme = "README.md"
+publish = false
+
+[dependencies]
+blake2b_simd = "1"
+halo2_gadgets = { version = "=0.6.0", default-features = false }
+halo2_proofs = { version = "=0.4.2", default-features = false, features = ["batch", "floor-planner-v1-legacy-pdqsort"] }
+orchard = { version = "=0.17.0", default-features = false, features = ["circuit", "unstable-voting-circuits"] }
+pasta_curves = "0.6"
+rand = { version = "0.10", default-features = false }
+
+[features]
+default = ["multicore"]
+multicore = ["halo2_proofs/multicore", "orchard/multicore"]
+
+[dev-dependencies]
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+sinsemilla = "0.2"
+zcash_address = { version = "0.15", default-features = false }
+zip32 = "0.3"
+zns-voter-list = { path = "../voter-list" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"

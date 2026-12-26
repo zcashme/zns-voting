@@ -1,0 +1,129 @@
+# zns-voting
+
+Anonymous voting for owners of Zcash names. One name is one vote, anyone can check the result,
+and nobody learns which name cast which vote.
+
+**Not audited. Do not use it for real votes yet.**
+
+## Workspace Crates
+
+| Crate | Folder | Description |
+|---|---|---|
+| `zns-voting` | `.` | The wallet SDK. A wallet records answers, signs when asked and calls run; the SDK owns every step in between. |
+| `zns-voter-list` | `voter-list/` | Turns the registry's names and addresses at one block into the voter tree and its root. |
+| `zns-voting-circuit` | `circuit/` | The Halo 2 proof that a vote comes from the owner of a listed name, plus rounds, ballots and the one check a voting server runs on them. |
+
+## Architecture
+
+```
+zns-voting
+├── round_driver ───── runs a round until nothing more can be done, and says why it stopped
+├── round_executor ─── does one step: load the list, prove, send, confirm
+├── round_plan ─────── reads saved state and says what is left
+├── storage ────────── SQLite: answers, proofs, and how far each vote has got
+├── voting_server ──── the one connection, as an interface
+├── eligibility, vote  finding the wallet's names; proving and assembling ballots
+├── zns-voter-list ─── names + addresses → tree → root
+└── zns-voting-circuit
+    ├── name_vote ──── the proof
+    ├── poll ───────── a round, its questions, and each question's poll ID
+    └── ballot ─────── a ballot's bytes and whether it counts
+```
+
+The SDK never fetches a round. The wallet reads and authenticates it and binds it to the session.
+
+## How a vote works
+
+A voter list is every live name and the Orchard address it points to, taken at one Zcash block.
+Its root goes into the round. A vote proves, without showing which entry:
+
+| The proof shows | Rule |
+|---|---|
+| The address is mine | `pk_d = [CommitIvk(ak, nk, rivk)] g_d` |
+| The name is listed | `Poseidon(label, name, g_d, pk_d)` is under the round's root |
+| The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, name)` |
+| The signing key is mine | `rk = ak + [alpha] G` |
+
+The vote's answer is signed under `rk` with the wallet's spending key. A name has one nullifier
+per question, so a second vote on the same question is refused. Answers to different questions
+have different nullifiers and cannot be linked to each other.
+
+[`circuit/README.md`](circuit/README.md) has the details, the sizes and what is proven about it.
+
+## Building
+
+```
+cargo test --workspace                                   every test but the slow ones
+cargo test --workspace -- --ignored --skip rewrite       the slow ones: every cell, a million voters
+cargo run --example run_a_poll --features stand-in-server
+cd lean && lake build                                    check the Lean proofs
+python3 circuit/tests/mutations/circuit.py               remove each rule in turn; a test must fail
+```
+
+There is one mutation script for each part: `circuit`, `round` and `ballot` under
+`circuit/tests/mutations/`, `voter_list` under `voter-list/tests/mutations/`, and `wallet` and
+`round_session` under `tests/mutations/`.
+
+## Wallet API Lifecycle
+
+1. Open the voting database with `VotingDb::open`. Bind the round, the account's viewing key and
+   the voting server to a `RoundExecutor`.
+2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every name
+   the wallet owns. Nothing is sent while a question has neither. A skip means "not now" and can
+   become a choice later. An answer cannot change once its vote has been handed to the server.
+3. Call `RoundDriver::run`. It plans from saved state, loads the voter list and checks it against
+   the round's root, finds the wallet's names, proves, and returns a `RoundRunReport`.
+4. When the report says `NeedsSignatures`, read `signing_requests`, sign each outside the SDK and
+   hand the signatures to `provide_signatures`. The spending key never enters the SDK. Run again.
+5. Read the stop reason. `NoWorkLeft` means every vote was counted. The others say what the wallet
+   must do: `NeedsBallot`, `NoEligibleNames`, `ListDoesNotMatchRound`, `RoundEnded`,
+   `ChainTerminal`, `ServerUnreachable`, `Cancelled`.
+
+A run can be killed at any point. The next one reads the database and carries on, and no vote is
+sent twice.
+
+[`examples/run_a_poll.rs`](examples/run_a_poll.rs) runs a whole round with three wallets.
+
+## What a voting server does
+
+`stand_in_server` is a server that runs in memory, for tests and examples. It is also a precise
+description of what a real one must do with a batch:
+
+1. Decode it with `BallotBatch::from_bytes`.
+2. Refuse it if the round has ended.
+3. Call `BallotBatch::check` with the round. It checks every answer, signature and proof and
+   returns the nullifiers.
+4. Refuse the whole batch if the round has already counted any of them.
+5. Record the nullifiers and count the answers.
+
+It also hands out the round's voter list. A wallet rebuilds the root from it and refuses to vote
+if it does not match the round. Whether the list matches the registry is for anyone to check, with
+any resolver.
+
+## Who trusts whom
+
+| Who | Talks to | Checks |
+|---|---|---|
+| Wallet | The voting server | The list gives the round's root, and its own names are on it |
+| Auditor | The voting server and the registry | The list is the registry at the snapshot block |
+| Round creator | The registry, once | Takes the snapshot |
+
+## Dependency Strategy
+
+- `orchard` 0.17, `halo2_gadgets` 0.6 and `halo2_proofs` 0.4.2, pinned exactly. The circuit adds
+  no gates of its own, and a test pins its verifying key.
+- `zcash_address` 0.15 to read the Orchard part of a registered address.
+- `rusqlite` 0.37 with bundled SQLite.
+
+## What is not here yet
+
+- A real voting server. Only the stand-in exists.
+- The network code behind the `VotingServer` interface.
+- A way to list the registry's names as of a past block.
+- Coin-holder voting through this crate, and a choice of backend.
+- An outside audit.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.

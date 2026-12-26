@@ -1,0 +1,30 @@
+mod address_is_mine;
+mod name_is_listed;
+mod nullifier_is_right;
+mod signing_key_is_mine;
+
+pub(super) use address_is_mine::check_address_is_mine;
+pub(super) use name_is_listed::{calculate_voter_entry, calculate_voter_list_root};
+pub(super) use nullifier_is_right::calculate_nullifier;
+pub(super) use signing_key_is_mine::calculate_randomized_key;
+
+use halo2_gadgets::poseidon::{
+    primitives::{ConstantLength, P128Pow5T3},
+    Hash, Pow5Chip,
+};
+use halo2_proofs::{circuit::Layouter, plonk};
+use pasta_curves::pallas;
+
+use super::{shared_values::FieldCell, NameVoteConfig};
+
+fn poseidon_hash<const INPUTS: usize>(
+    config: &NameVoteConfig,
+    mut layouter: impl Layouter<pallas::Base>,
+    inputs: [FieldCell; INPUTS],
+) -> Result<FieldCell, plonk::Error> {
+    Hash::<_, _, P128Pow5T3, ConstantLength<INPUTS>, 3, 2>::init(
+        Pow5Chip::construct(config.poseidon.clone()),
+        layouter.namespace(|| "start"),
+    )?
+    .hash(layouter.namespace(|| "hash"), inputs)
+}
