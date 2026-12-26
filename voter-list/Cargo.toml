@@ -2,7 +2,7 @@
 name = "zns-voter-list"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.97"
 description = "The list of Zcash names that can vote in a poll, and its root"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/zcashme/zns-voting"
@@ -10,11 +10,14 @@ readme = "README.md"
 publish = false
 
 [dependencies]
-orchard = { version = "=0.17.0", default-features = false }
-pasta_curves = "0.6"
 zcash_address = { version = "0.15", default-features = false }
 zcash_protocol = { version = "0.12", default-features = false }
-zns-voting-circuit = { path = "../circuit" }
+zns-voting-circuit = { path = "../circuit", default-features = false }
+
+[features]
+default = ["zakura"]
+zakura = ["zns-voting-circuit/zakura"]
+lrz = ["zns-voting-circuit/lrz"]
 
 [dev-dependencies]
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }

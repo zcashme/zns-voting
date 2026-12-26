@@ -1,4 +1,4 @@
-use pasta_curves::pallas;
+use zns_voting_circuit::backend::pasta_curves::pallas;
 use zns_voting_circuit::poll::{Question, Round, RoundSetup, VoteOption};
 
 pub fn options(labels: &[&str]) -> Vec<VoteOption> {

@@ -25,7 +25,7 @@ fn alices_nullifier(
     voter_list: &VoterList,
     round: &Round,
     question_number: u32,
-) -> pasta_curves::pallas::Base {
+) -> zns_voting_circuit::backend::pasta_curves::pallas::Base {
     let witness: NameVoteWitness = voter_list.witness(&alice(), 0);
     let poll_id = round.poll_id(question_number).unwrap();
     witness.statement(poll_id).unwrap().nullifier
@@ -55,6 +55,33 @@ fn a_saved_batch_still_counts() {
     assert_eq!(batch.check(&round, verifying_key()), Ok(expected.to_vec()));
 }
 
+/// The two files above were made on the standard crates, this one on Zakura. Each backend must
+/// accept what the other made.
+#[test]
+fn a_ballot_made_on_zakura_still_counts() {
+    let (voter_list, round) = poll();
+    let saved = fs::read(frozen_file("alices_ballot_made_on_zakura.bin")).unwrap();
+    let ballot = Ballot::from_bytes(&saved).unwrap();
+    assert_eq!(
+        ballot.check(&round, verifying_key()),
+        Ok(alices_nullifier(&voter_list, &round, 2))
+    );
+}
+
+#[cfg(feature = "zakura")]
+#[test]
+#[ignore = "overwrites the frozen file"]
+fn rewrite_the_ballot_made_on_zakura() {
+    let (voter_list, round) = poll();
+    let ballot = prove_vote(&voter_list, &alice(), 0, &round, 2, 0).into_ballot(&round);
+    fs::write(
+        frozen_file("alices_ballot_made_on_zakura.bin"),
+        ballot.to_bytes(),
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "lrz")]
 #[test]
 #[ignore = "overwrites the frozen files"]
 fn rewrite_frozen_ballots() {

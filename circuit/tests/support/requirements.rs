@@ -1,12 +1,9 @@
-use pasta_curves::{
+use zns_voting_circuit::backend::pasta_curves::{
     arithmetic::CurveAffine,
-    group::{
-        ff::{PrimeField, PrimeFieldBits},
-        Curve, Group,
-    },
+    group::{ff::PrimeField, Curve, Group},
     pallas,
 };
-use sinsemilla::CommitDomain;
+use zns_voting_circuit::backend::sinsemilla::CommitDomain;
 use zns_voting_circuit::hashes::{voter_tree_parent, NULLIFIER_LABEL, VOTER_ENTRY_LABEL};
 
 #[derive(Clone, Debug)]
@@ -69,9 +66,10 @@ pub fn broken_requirements(hidden: &HiddenValues, public: &PublicValues) -> Vec<
 
 fn address_is_mine(hidden: &HiddenValues) -> bool {
     let [ak_x, _] = coordinates(hidden.ak);
-    let ak_and_nk = [ak_x, hidden.nk]
-        .into_iter()
-        .flat_map(|element| element.to_le_bits().into_iter().take(255));
+    let ak_and_nk = [ak_x, hidden.nk].into_iter().flat_map(|element| {
+        let bytes = element.to_repr();
+        (0..255).map(move |bit| bytes[bit / 8] >> (bit % 8) & 1 == 1)
+    });
     let ivk = CommitDomain::new("z.cash:Orchard-CommitIvk")
         .short_commit(ak_and_nk, &hidden.rivk)
         .unwrap();
@@ -112,8 +110,9 @@ fn nullifier(hidden: &HiddenValues, poll_id: pallas::Base) -> pallas::Base {
 }
 
 fn randomized_key(hidden: &HiddenValues) -> pallas::Affine {
-    let generator = orchard::constants::OrchardFixedBasesFull::SpendAuthG;
-    let generator = halo2_gadgets::ecc::chip::FixedPoint::generator(&generator);
+    let generator = zns_voting_circuit::backend::composition::OrchardFixedBasesFull::SpendAuthG;
+    let generator =
+        zns_voting_circuit::backend::halo2_gadgets::ecc::chip::FixedPoint::generator(&generator);
     (hidden.ak + generator * hidden.alpha).to_affine()
 }
 
@@ -127,6 +126,8 @@ fn coordinates(point: pallas::Affine) -> [pallas::Base; 2] {
 }
 
 fn poseidon<const INPUTS: usize>(inputs: [pallas::Base; INPUTS]) -> pallas::Base {
-    use halo2_gadgets::poseidon::primitives::{ConstantLength, Hash, P128Pow5T3};
+    use zns_voting_circuit::backend::halo2_gadgets::poseidon::primitives::{
+        ConstantLength, Hash, P128Pow5T3,
+    };
     Hash::<_, P128Pow5T3, ConstantLength<INPUTS>, 3, 2>::init().hash(inputs)
 }

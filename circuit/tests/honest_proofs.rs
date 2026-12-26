@@ -1,8 +1,8 @@
 mod support;
 
-use orchard::keys::SpendValidatingKey;
-use pasta_curves::pallas;
 use support::{fixtures::*, requirements::broken_requirements};
+use zns_voting_circuit::backend::orchard::keys::SpendValidatingKey;
+use zns_voting_circuit::backend::pasta_curves::pallas;
 use zns_voting_circuit::{
     hashes::{name_to_field, voter_entry_hash},
     name_vote::{
@@ -59,14 +59,15 @@ fn wallet_signs_with_the_key_in_the_statement() {
     let statement = witness.statement(poll_id("poll")).unwrap();
     let signature = alice()
         .signing_key
-        .randomize(&randomizer)
+        .randomize(&spend_auth_randomizer(&randomizer))
         .sign(system_rng(), b"ballot");
     statement
         .randomized_key
         .as_verification_key()
         .verify(b"ballot", &signature)
         .unwrap();
-    let expected = SpendValidatingKey::from(alice().viewing_key).randomize(&randomizer);
+    let expected = SpendValidatingKey::from(alice().viewing_key)
+        .randomize(&spend_auth_randomizer(&randomizer));
     assert_eq!(statement.randomized_key.as_verification_key(), &expected);
 }
 

@@ -1,13 +1,13 @@
 mod support;
 
-use pasta_curves::{
-    group::ff::{Field, PrimeField},
-    pallas,
-};
 use support::{
     cell_tampering::{broken_rules_with_replacements, record_cells},
     fixtures::*,
     requirements::{broken_requirements, PublicValues, Requirement, Requirement::*},
+};
+use zns_voting_circuit::backend::pasta_curves::{
+    group::ff::{Field, PrimeField},
+    pallas,
 };
 use zns_voting_circuit::hashes::name_to_field;
 

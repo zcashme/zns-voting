@@ -1,9 +1,9 @@
-use halo2_gadgets::utilities::cond_swap::{CondSwapChip, CondSwapInstructions};
-use halo2_proofs::{
+use crate::backend::halo2_gadgets::utilities::cond_swap::{CondSwapChip, CondSwapInstructions};
+use crate::backend::halo2_proofs::{
     circuit::{Layouter, Value},
     plonk,
 };
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 use super::poseidon_hash;
 use crate::{

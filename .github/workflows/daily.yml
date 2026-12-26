@@ -1,4 +1,5 @@
-# The tests that take minutes: every cell of the circuit, and a voter tree of a million names.
+# The tests that take minutes, on both backends: every cell of the circuit, and a voter tree of a
+# million names.
 name: Daily
 
 on:
@@ -15,11 +16,19 @@ env:
 
 jobs:
   slow-tests:
-    name: Slow tests
+    name: Slow tests (${{ matrix.backend.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        backend:
+          - { name: zakura, flags: "" }
+          - { name: lrz, flags: "--no-default-features --features lrz" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --workspace -- --ignored --skip rewrite
+        with:
+          key: ${{ matrix.backend.name }}
+      - run: cargo test --locked --workspace ${{ matrix.backend.flags }} -- --ignored --skip rewrite

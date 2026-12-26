@@ -1,11 +1,11 @@
 use core::fmt;
 
-use halo2_proofs::{
+use crate::backend::halo2_proofs::{
     plonk::{self, SingleVerifier},
     poly::commitment::Params,
     transcript::{Blake2bRead, Blake2bWrite, Challenge255},
 };
-use pasta_curves::{pallas, vesta};
+use crate::backend::pasta_curves::{pallas, vesta};
 use rand::CryptoRng;
 
 use super::{

@@ -1,4 +1,7 @@
-use halo2_gadgets::{
+use crate::backend::composition::{
+    CommitIvkChip, CommitIvkConfig, OrchardCommitDomains, OrchardFixedBases, OrchardHashDomains,
+};
+use crate::backend::halo2_gadgets::{
     ecc::{
         chip::{EccChip, EccConfig},
         CircuitVersion,
@@ -10,12 +13,8 @@ use halo2_gadgets::{
         lookup_range_check::{LookupRangeCheck, LookupRangeCheckConfig},
     },
 };
-use halo2_proofs::plonk::{Advice, Column, ConstraintSystem, Instance};
-use orchard::{
-    circuit::commit_ivk::{CommitIvkChip, CommitIvkConfig},
-    constants::{OrchardCommitDomains, OrchardFixedBases, OrchardHashDomains},
-};
-use pasta_curves::pallas;
+use crate::backend::halo2_proofs::plonk::{Advice, Column, ConstraintSystem, Instance};
+use crate::backend::pasta_curves::pallas;
 
 #[derive(Clone, Debug)]
 pub struct NameVoteConfig {

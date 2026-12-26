@@ -1,15 +1,16 @@
-use halo2_proofs::{circuit::Value, dev::MockProver};
-use orchard::{
-    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
-    Address,
-};
-use pasta_curves::{
-    group::ff::{Field, FromUniformBytes},
-    pallas,
-};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
 use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
+use zns_voting_circuit::backend::halo2_proofs::{circuit::Value, dev::MockProver};
+use zns_voting_circuit::backend::orchard::{
+    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+    Address,
+};
+use zns_voting_circuit::backend::pasta_curves::{
+    group::ff::{Field, FromUniformBytes},
+    pallas,
+};
+pub use zns_voting_circuit::backend::spend_auth_randomizer;
 use zns_voting_circuit::{
     hashes::name_to_field,
     name_vote::{NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2},
@@ -54,15 +55,24 @@ pub fn poll_id(question: &str) -> pallas::Base {
 pub struct Person {
     pub viewing_key: FullViewingKey,
     pub signing_key: SpendAuthorizingKey,
+    /// The secret number behind `signing_key`.
+    pub spend_authorizing_scalar: pallas::Scalar,
 }
 
 impl Person {
     pub fn new(seed: u8) -> Self {
-        let spending_key =
-            SpendingKey::from_zip32_seed(&[seed; 32], 133, zip32::AccountId::ZERO).unwrap();
+        let spending_key = SpendingKey::from_zip32_seed(
+            &[seed; 32],
+            133,
+            zns_voting_circuit::backend::zip32::AccountId::ZERO,
+        )
+        .unwrap();
         Self {
             viewing_key: (&spending_key).into(),
             signing_key: (&spending_key).into(),
+            spend_authorizing_scalar: zns_voting_circuit::backend::spend_authorizing_scalar(
+                &spending_key,
+            ),
         }
     }
 

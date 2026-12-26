@@ -2,8 +2,8 @@ mod support;
 
 use std::collections::HashSet;
 
-use pasta_curves::{group::ff::PrimeField, pallas};
 use support::{fixtures::*, rounds::*};
+use zns_voting_circuit::backend::pasta_curves::{group::ff::PrimeField, pallas};
 use zns_voting_circuit::{
     name_vote::{NameVoteProvingKey, NameVoteVerifyingKey, VerificationError},
     poll::{

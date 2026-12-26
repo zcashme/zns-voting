@@ -1,7 +1,9 @@
 mod support;
 
-use pasta_curves::{arithmetic::CurveAffine, group::ff::PrimeField, pallas};
 use support::fixtures::*;
+use zns_voting_circuit::backend::pasta_curves::{
+    arithmetic::CurveAffine, group::ff::PrimeField, pallas,
+};
 use zns_voting_circuit::{
     hashes::{
         name_to_field, voter_entry_hash, voter_tree_parent, BALLOT_SIGNATURE_LABEL, NAME_LABEL,

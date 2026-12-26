@@ -1,6 +1,8 @@
-use halo2_gadgets::poseidon::primitives::{self as poseidon, ConstantLength, P128Pow5T3};
-use orchard::Address;
-use pasta_curves::{
+use crate::backend::halo2_gadgets::poseidon::primitives::{
+    self as poseidon, ConstantLength, P128Pow5T3,
+};
+use crate::backend::orchard::Address;
+use crate::backend::pasta_curves::{
     arithmetic::CurveAffine,
     group::{
         ff::{FromUniformBytes, PrimeField},
@@ -8,6 +10,7 @@ use pasta_curves::{
     },
     pallas,
 };
+use crate::backend::{diversified_base, transmission_key, transmission_point};
 
 pub const NAME_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Nm";
 pub const ROUND_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Rd";
@@ -33,8 +36,8 @@ pub fn voter_entry_hash(name: pallas::Base, address: &Address) -> pallas::Base {
     poseidon_hash(voter_entry_inputs(
         label_to_field(VOTER_ENTRY_LABEL),
         name,
-        coordinates(*address.g_d()),
-        coordinates(*address.pk_d().inner()),
+        coordinates(*diversified_base(address)),
+        coordinates(*transmission_point(&transmission_key(address))),
     ))
 }
 

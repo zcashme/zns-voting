@@ -2,9 +2,9 @@ mod support;
 
 use std::{fs, path::PathBuf};
 
-use halo2_proofs::dev::CircuitCost;
-use pasta_curves::vesta;
 use support::fixtures::*;
+use zns_voting_circuit::backend::halo2_proofs::dev::CircuitCost;
+use zns_voting_circuit::backend::pasta_curves::vesta;
 use zns_voting_circuit::name_vote::{
     NameVoteCircuit, NameVoteProof, NameVoteProvingKey, NameVoteStatement, NameVoteVerifyingKey,
     CIRCUIT_SIZE_LOG2, PROOF_SIZE, STATEMENT_SIZE,

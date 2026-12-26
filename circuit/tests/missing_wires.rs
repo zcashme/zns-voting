@@ -6,7 +6,6 @@ use std::{
     thread,
 };
 
-use pasta_curves::pallas;
 use support::{
     cell_tampering::{
         accepts_with_replacements, broken_rules_with_replacements, record_cells, RecordedCell,
@@ -14,6 +13,7 @@ use support::{
     fixtures::*,
     requirements::HiddenValues,
 };
+use zns_voting_circuit::backend::pasta_curves::pallas;
 
 struct VotePair {
     alices: Vote,

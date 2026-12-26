@@ -1,10 +1,10 @@
-use halo2_gadgets::ecc::{ScalarFixed, ScalarVar};
-use halo2_proofs::{
+use crate::backend::composition::commit_ivk;
+use crate::backend::halo2_gadgets::ecc::{ScalarFixed, ScalarVar};
+use crate::backend::halo2_proofs::{
     circuit::{Layouter, Value},
     plonk,
 };
-use orchard::circuit::commit_ivk::gadgets::commit_ivk;
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 use crate::name_vote::{shared_values::SharedValues, NameVoteConfig};
 

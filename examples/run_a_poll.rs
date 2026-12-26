@@ -8,10 +8,11 @@ use std::{
     task::{self, Context, Wake},
     thread,
 };
+use zns_voting::backend::spend_auth_randomizer;
 
-use orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
+use zns_voting::backend::orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
     round_driver::{RoundDriver, RoundQuiescence, RunControl},
@@ -53,8 +54,8 @@ impl Wallet {
 
     /// The wallet's own signer, or its hardware device: the spending key behind the vote's mask.
     fn sign(&self, request: &zns_voting::vote::SigningRequest) -> [u8; 64] {
-        let signing_key =
-            SpendAuthorizingKey::from(&self.spending_key).randomize(&request.randomizer);
+        let signing_key = SpendAuthorizingKey::from(&self.spending_key)
+            .randomize(&spend_auth_randomizer(&request.randomizer));
         (&signing_key.sign(UnwrapErr(SysRng), &request.message)).into()
     }
 }

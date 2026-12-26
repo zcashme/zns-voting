@@ -2,9 +2,9 @@ mod support;
 
 use std::{fs, path::PathBuf};
 
-use pasta_curves::group::ff::PrimeField;
 use support::*;
 use zcash_address::unified::Receiver;
+use zns_voter_list::backend::pasta_curves::group::ff::PrimeField;
 use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
 
 fn frozen_file(name: &str) -> PathBuf {

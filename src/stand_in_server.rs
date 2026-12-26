@@ -7,7 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use pasta_curves::{group::ff::PrimeField, pallas};
+use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 use zns_voting_circuit::{ballot::BallotBatch, name_vote::NameVoteVerifyingKey, poll::Round};
 
 use crate::voting_server::{Refusal, ServerUnreachable, Submission, VotingServer};

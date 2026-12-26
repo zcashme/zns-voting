@@ -1,10 +1,10 @@
 mod support;
 
-use pasta_curves::{
+use support::fixtures::*;
+use zns_voting_circuit::backend::pasta_curves::{
     group::{ff::PrimeField, Group, GroupEncoding},
     pallas,
 };
-use support::fixtures::*;
 use zns_voting_circuit::name_vote::{
     NameVoteProof, NameVoteProvingKey, NameVoteStatement, NameVoteVerifyingKey, ProvingError,
     StatementError, VerificationError, PROOF_SIZE,
@@ -134,8 +134,7 @@ fn identity_signing_key_is_refused() {
         Err(StatementError::IdentityRandomizedKey)
     );
 
-    let signing_key = alice().signing_key.randomize(&pallas::Scalar::zero());
-    let secret = pallas::Scalar::from_repr(signing_key.to_bytes()).unwrap();
+    let secret = alice().spend_authorizing_scalar;
     let witness = VoterList::example().witness_with_randomizer(&alice(), 0, -secret);
     let refused = NameVoteProvingKey::build().prove(&witness, poll_id("poll"), system_rng());
     assert!(matches!(

@@ -25,8 +25,10 @@ pub const AT_THE_END: u64 = 1_800_000_000;
 
 pub type Executor = RoundExecutor<Arc<StandInServer>>;
 
-pub fn unified_registrations(registrations: &[(&str, orchard::Address)]) -> Vec<(String, String)> {
-    let unified = |(name, address): &(&str, orchard::Address)| {
+pub fn unified_registrations(
+    registrations: &[(&str, zns_voting::backend::orchard::Address)],
+) -> Vec<(String, String)> {
+    let unified = |(name, address): &(&str, zns_voting::backend::orchard::Address)| {
         (name.to_string(), orchard_unified_address(address))
     };
     registrations.iter().map(unified).collect()
@@ -45,7 +47,10 @@ impl Poll {
     }
 
     /// A server whose voter list may not be the one the round was made for.
-    pub fn with_voter_list(round: Round, registrations: &[(&str, orchard::Address)]) -> Self {
+    pub fn with_voter_list(
+        round: Round,
+        registrations: &[(&str, zns_voting::backend::orchard::Address)],
+    ) -> Self {
         let server = StandInServer::new(round.clone(), unified_registrations(registrations));
         server.set_time(DURING_THE_ROUND);
         Self {

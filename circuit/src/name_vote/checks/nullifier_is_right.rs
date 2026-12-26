@@ -1,5 +1,5 @@
-use halo2_proofs::{circuit::Layouter, plonk};
-use pasta_curves::pallas;
+use crate::backend::halo2_proofs::{circuit::Layouter, plonk};
+use crate::backend::pasta_curves::pallas;
 
 use super::poseidon_hash;
 use crate::{

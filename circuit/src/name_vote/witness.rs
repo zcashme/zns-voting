@@ -1,10 +1,11 @@
+use crate::backend::{nullifier_key, spend_auth_randomizer, CircuitValue};
 use core::fmt;
 
-use orchard::{
+use crate::backend::orchard::{
     keys::{FullViewingKey, Scope, SpendValidatingKey},
     Address,
 };
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 use super::{NameVoteStatement, StatementError};
 use crate::hashes::{vote_nullifier, voter_entry_hash, voter_tree_parent};
@@ -91,9 +92,13 @@ impl NameVoteWitness {
         Ok(NameVoteStatement {
             voter_list_root: self.path.root(voter_entry_hash(self.name, &self.address)),
             poll_id,
-            nullifier: vote_nullifier(self.viewing_key.nk().inner(), poll_id, self.name),
+            nullifier: vote_nullifier(
+                nullifier_key(&self.viewing_key).circuit_value(),
+                poll_id,
+                self.name,
+            ),
             randomized_key: spend_validating_key
-                .randomize(&self.randomizer)
+                .randomize(&spend_auth_randomizer(&self.randomizer))
                 .try_into()?,
         })
     }
