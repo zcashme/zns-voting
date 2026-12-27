@@ -1,8 +1,11 @@
 use std::{error::Error, time::Instant};
+use zns_voting_circuit::backend::spend_auth_randomizer;
 
-use orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
-use pasta_curves::{group::ff::Field, pallas};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
+use zns_voting_circuit::backend::orchard::keys::{
+    FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey,
+};
+use zns_voting_circuit::backend::pasta_curves::{group::ff::Field, pallas};
 use zns_voting_circuit::name_vote::{
     NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VoterTreePath, VOTER_TREE_DEPTH,
 };
@@ -25,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (statement, proof) = proving_key.prove(&witness, poll_id, rng)?;
     let proving_time = proving_started.elapsed();
     let signature = SpendAuthorizingKey::from(&spending_key)
-        .randomize(&randomizer)
+        .randomize(&spend_auth_randomizer(&randomizer))
         .sign(rng, ballot);
 
     let checking_started = Instant::now();

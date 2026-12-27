@@ -1,6 +1,6 @@
 use std::{any::Any, cell::RefCell, collections::HashMap};
 
-use halo2_proofs::{
+use zns_voting_circuit::backend::halo2_proofs::{
     circuit::{floor_planner, Layouter, Value},
     dev::{MockProver, VerifyFailure},
     plonk::{
@@ -8,7 +8,7 @@ use halo2_proofs::{
         Instance, Selector,
     },
 };
-use pasta_curves::{group::ff::Field, pallas};
+use zns_voting_circuit::backend::pasta_curves::{group::ff::Field, pallas};
 use zns_voting_circuit::name_vote::{NameVoteCircuit, NameVoteConfig, CIRCUIT_SIZE_LOG2};
 
 type CellPosition = (Column<Advice>, usize);

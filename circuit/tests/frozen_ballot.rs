@@ -25,23 +25,33 @@ fn alices_nullifier(
     voter_list: &VoterList,
     round: &Round,
     question_number: u32,
-) -> pasta_curves::pallas::Base {
+) -> zns_voting_circuit::backend::pasta_curves::pallas::Base {
     let witness: NameVoteWitness = voter_list.witness(&alice(), 0);
     let poll_id = round.poll_id(question_number).unwrap();
     witness.statement(poll_id).unwrap().nullifier
 }
 
+/// One ballot was made on the standard crates and one on Zakura. Each backend must accept what
+/// the other made.
 #[test]
-fn a_saved_ballot_still_counts() {
+fn saved_ballots_from_both_backends_still_count() {
     let (voter_list, round) = poll();
-    let saved = fs::read(frozen_file("alices_ballot.bin")).unwrap();
-    let ballot = Ballot::from_bytes(&saved).unwrap();
-    assert_eq!(ballot.to_bytes().as_slice(), saved);
-    assert_eq!(
-        ballot.check(&round, verifying_key()),
-        Ok(alices_nullifier(&voter_list, &round, 1))
-    );
-    assert_eq!(ballot.vote.fields.option_index, 1);
+    let saved_ballots = [
+        ("alices_ballot.bin", 1, 1),
+        ("alices_ballot_made_on_zakura.bin", 2, 0),
+    ];
+    for (file, question_number, option_index) in saved_ballots {
+        let saved = fs::read(frozen_file(file)).unwrap();
+        let ballot = Ballot::from_bytes(&saved).unwrap();
+        assert_eq!(ballot.to_bytes().as_slice(), saved, "{file}");
+        assert_eq!(
+            ballot.check(&round, verifying_key()),
+            Ok(alices_nullifier(&voter_list, &round, question_number)),
+            "{file}"
+        );
+        assert_eq!(ballot.vote.fields.question_number, question_number);
+        assert_eq!(ballot.vote.fields.option_index, option_index);
+    }
 }
 
 #[test]
@@ -55,6 +65,20 @@ fn a_saved_batch_still_counts() {
     assert_eq!(batch.check(&round, verifying_key()), Ok(expected.to_vec()));
 }
 
+#[cfg(feature = "zakura")]
+#[test]
+#[ignore = "overwrites the frozen file"]
+fn rewrite_the_ballot_made_on_zakura() {
+    let (voter_list, round) = poll();
+    let ballot = prove_vote(&voter_list, &alice(), 0, &round, 2, 0).into_ballot(&round);
+    fs::write(
+        frozen_file("alices_ballot_made_on_zakura.bin"),
+        ballot.to_bytes(),
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "lrz")]
 #[test]
 #[ignore = "overwrites the frozen files"]
 fn rewrite_frozen_ballots() {

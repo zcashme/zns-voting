@@ -1,5 +1,6 @@
-# Rustfmt, clippy and the tests on PRs and master. A failing test or a new clippy warning turns
-# the PR red. Cargo commands pass --locked, so a manifest change has to update Cargo.lock.
+# Rustfmt, clippy and the tests on PRs and master, on both backends. A failing test or a new
+# clippy warning turns the PR red. Cargo commands pass --locked, so a manifest change has to
+# update Cargo.lock.
 name: CI
 
 on:
@@ -31,24 +32,42 @@ jobs:
       - run: cargo fmt --all --check
 
   clippy:
-    name: Clippy
+    name: Clippy (${{ matrix.backend.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend:
+          - { name: zakura, flags: "" }
+          - { name: lrz, flags: "--no-default-features --features lrz" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        with:
+          key: ${{ matrix.backend.name }}
+      - run: cargo clippy --locked --workspace --all-targets ${{ matrix.backend.flags }} -- -D warnings
 
   test:
-    name: Test
+    name: Test (${{ matrix.backend.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        backend:
+          - { name: zakura, flags: "", example: "--features stand-in-server" }
+          - name: lrz
+            flags: "--no-default-features --features lrz"
+            example: "--no-default-features --features lrz,stand-in-server"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --workspace
-      - run: cargo run --locked --example run_a_poll --features stand-in-server
+        with:
+          key: ${{ matrix.backend.name }}
+      - run: cargo test --locked --workspace ${{ matrix.backend.flags }}
+      - run: cargo run --locked --example run_a_poll ${{ matrix.backend.example }}

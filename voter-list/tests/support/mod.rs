@@ -1,12 +1,12 @@
 #![allow(dead_code)]
 
-use orchard::{
-    keys::{FullViewingKey, Scope, SpendingKey},
-    Address,
-};
 use zcash_address::{
     unified::{self, Encoding, Receiver, Revision, Uitem},
     ToAddress, ZcashAddress,
+};
+use zns_voter_list::backend::orchard::{
+    keys::{FullViewingKey, Scope, SpendingKey},
+    Address,
 };
 use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
 

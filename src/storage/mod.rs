@@ -7,8 +7,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use orchard::Address;
-use pasta_curves::{group::ff::PrimeField, pallas};
+use crate::backend::orchard::Address;
+use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 use rusqlite::{named_params, Connection, OptionalExtension};
 use zns_voting_circuit::name_vote::{VoterTreePath, VOTER_TREE_DEPTH};
 

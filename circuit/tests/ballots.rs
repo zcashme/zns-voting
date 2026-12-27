@@ -1,10 +1,10 @@
 mod support;
 
-use pasta_curves::{
+use support::{ballots::*, fixtures::*, rounds::*};
+use zns_voting_circuit::backend::pasta_curves::{
     group::ff::{Field, PrimeField},
     pallas,
 };
-use support::{ballots::*, fixtures::*, rounds::*};
 use zns_voting_circuit::{
     ballot::{message_to_sign, Ballot, BallotError, VoteFields, BALLOT_SIZE, VOTE_SIZE},
     name_vote::{NameVoteProof, RandomizedKey},
@@ -337,7 +337,9 @@ fn a_viewing_key_is_not_enough_to_vote() {
     let poll = Poll::new();
     let alices_vote = poll.alices_vote(1, 1);
     let thief = Person::new(9);
-    let thiefs_key = thief.signing_key.randomize(&random_scalar());
+    let thiefs_key = thief
+        .signing_key
+        .randomize(&spend_auth_randomizer(&random_scalar()));
 
     let mut ballot = Ballot {
         round_id: poll.round.id(),
@@ -347,7 +349,10 @@ fn a_viewing_key_is_not_enough_to_vote() {
     ballot.vote.signature = sign(&thiefs_key, &message);
     assert_eq!(poll.check(&ballot), Err(BallotError::InvalidSignature));
 
-    let thiefs_public_key = orchard::primitives::redpallas::VerificationKey::from(&thiefs_key);
+    let thiefs_public_key =
+        zns_voting_circuit::backend::orchard::primitives::redpallas::VerificationKey::from(
+            &thiefs_key,
+        );
     ballot.vote.fields.randomized_key = RandomizedKey::try_from(thiefs_public_key).unwrap();
     let message = message_to_sign(ballot.round_id, &[ballot.vote.fields.clone()]);
     ballot.vote.signature = sign(&thiefs_key, &message);

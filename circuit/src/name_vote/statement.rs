@@ -1,7 +1,7 @@
 use core::fmt;
 
-use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
-use pasta_curves::{
+use crate::backend::orchard::primitives::redpallas::{SpendAuth, VerificationKey};
+use crate::backend::pasta_curves::{
     group::{ff::PrimeField, GroupEncoding},
     pallas,
 };

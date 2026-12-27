@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use orchard::primitives::redpallas::{SigningKey, SpendAuth};
+use zns_voting_circuit::backend::orchard::primitives::redpallas::{SigningKey, SpendAuth};
 use zns_voting_circuit::{
     ballot::{message_to_sign, Ballot, BallotBatch, Vote, VoteFields},
     name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteVerifyingKey},
@@ -79,7 +79,9 @@ pub fn prove_vote(
             randomized_key: statement.randomized_key,
         },
         proof,
-        signing_key: voter.signing_key.randomize(&randomizer),
+        signing_key: voter
+            .signing_key
+            .randomize(&spend_auth_randomizer(&randomizer)),
     }
 }
 

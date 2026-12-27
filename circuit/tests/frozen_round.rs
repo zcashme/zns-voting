@@ -2,8 +2,8 @@ mod support;
 
 use std::{fs, path::PathBuf};
 
-use pasta_curves::{group::ff::PrimeField, pallas};
 use support::rounds::*;
+use zns_voting_circuit::backend::pasta_curves::{group::ff::PrimeField, pallas};
 
 fn frozen_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/frozen/round.txt")

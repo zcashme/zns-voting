@@ -1,5 +1,5 @@
-use orchard::primitives::redpallas::{Signature, SpendAuth};
-use pasta_curves::pallas;
+use crate::backend::orchard::primitives::redpallas::{Signature, SpendAuth};
+use crate::backend::pasta_curves::pallas;
 
 use super::{message_to_sign, Ballot, BallotBatch, BallotError, Vote, VoteFields};
 use crate::{

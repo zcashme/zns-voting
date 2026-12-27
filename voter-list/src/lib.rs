@@ -1,3 +1,4 @@
+pub mod backend;
 mod registry_snapshot;
 mod voter_tree;
 

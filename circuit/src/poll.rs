@@ -1,6 +1,6 @@
 use std::fmt;
 
-use pasta_curves::{group::ff::PrimeField, pallas};
+use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 
 use crate::hashes::{hash_to_field, POLL_ID_LABEL, ROUND_LABEL};
 

@@ -1,6 +1,6 @@
 use std::{fmt, future::Future};
 
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 /// The one connection the SDK has: to the voting server.
 ///

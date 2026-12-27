@@ -3,7 +3,7 @@ mod encoding;
 
 use std::fmt;
 
-use pasta_curves::{group::ff::PrimeField, pallas};
+use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 
 use crate::{
     hashes::BALLOT_SIGNATURE_LABEL,

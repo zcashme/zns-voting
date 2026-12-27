@@ -2,13 +2,16 @@ mod support;
 
 use std::{fmt::Write, fs, path::Path};
 
-use pasta_curves::{
+use support::*;
+use zns_voter_list::backend::pasta_curves::{
     arithmetic::CurveAffine,
     group::{ff::PrimeField, Curve},
     pallas,
 };
-use support::*;
-use zns_voter_list::VoterTree;
+use zns_voter_list::{
+    backend::{diversified_base, transmission_key, transmission_point},
+    VoterTree,
+};
 use zns_voting_circuit::hashes::name_to_field;
 
 const LEAN_FILE: &str = "../lean/NameVote/VoterList.lean";
@@ -49,8 +52,8 @@ fn lean_voters(tree: &VoterTree) -> String {
             voters,
             "  {{ name := {}\n    diversifiedBase := {}\n    transmissionKey := {} }},",
             decimal(name_to_field(voter.name())),
-            lean_point(*voter.address().g_d()),
-            lean_point(*voter.address().pk_d().inner()),
+            lean_point(*diversified_base(voter.address())),
+            lean_point(*transmission_point(&transmission_key(voter.address()))),
         )
         .unwrap();
     }

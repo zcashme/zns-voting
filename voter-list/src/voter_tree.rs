@@ -1,6 +1,6 @@
 use std::fmt;
 
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 use zns_voting_circuit::{
     hashes::voter_tree_parent,
     name_vote::{VoterTreePath, VOTER_TREE_DEPTH},

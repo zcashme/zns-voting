@@ -62,7 +62,7 @@ def free_label(label, column, constant):
                         || "{label}",
                         config.advice[{column}],
                         0,
-                        || halo2_proofs::circuit::Value::known(label_to_field({constant})),
+                        || crate::backend::halo2_proofs::circuit::Value::known(label_to_field({constant})),
                     )?'''
     return [(SHARED, fixed, free)]
 

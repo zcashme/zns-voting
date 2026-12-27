@@ -53,7 +53,8 @@ have different nullifiers and cannot be linked to each other.
 ## Building
 
 ```
-cargo test --workspace                                   every test but the slow ones
+cargo test --workspace                                   every test but the slow ones, on Zakura
+cargo test --workspace --no-default-features --features lrz      the same on the standard crates
 cargo test --workspace -- --ignored --skip rewrite       the slow ones: every cell, a million voters
 cargo run --example run_a_poll --features stand-in-server
 cd lean && lake build                                    check the Lean proofs
@@ -63,6 +64,26 @@ python3 circuit/tests/mutations/circuit.py               remove each rule in tur
 There is one mutation script for each part: `circuit`, `round` and `ballot` under
 `circuit/tests/mutations/`, `voter_list` under `voter-list/tests/mutations/`, and `wallet` and
 `round_session` under `tests/mutations/`.
+
+## Backends
+
+zns-voting builds on either family of Zcash crates, the way `zcash_voting` does. Exactly one of
+two features is on:
+
+| Feature | Family | A wallet writes |
+|---|---|---|
+| `zakura` (default) | The Zakura crates | `zns-voting = "…"` |
+| `lrz` | The standard Zcash crates | `zns-voting = { version = "…", default-features = false, features = ["lrz"] }` |
+
+Both on, or neither, is a build error that says what to do. `zakura` is the default because
+`zcash_voting`'s is: Cargo merges features, so two different defaults in one wallet would turn
+both on.
+
+The circuit's verifying key is the same on both, and a test checks it against one saved
+fingerprint. A vote made on one backend is accepted on the other.
+
+Types such as `FullViewingKey` and `Address` are the chosen family's own, re-exported as
+`zns_voting::backend::orchard`. A wallet passes in the keys it already has.
 
 ## Wallet API Lifecycle
 
@@ -110,17 +131,33 @@ any resolver.
 
 ## Dependency Strategy
 
-- `orchard` 0.17, `halo2_gadgets` 0.6 and `halo2_proofs` 0.4.2, pinned exactly. The circuit adds
-  no gates of its own, and a test pins its verifying key.
-- `zcash_address` 0.15 to read the Orchard part of a registered address.
-- `rusqlite` 0.37 with bundled SQLite.
+On `zakura`, the proof, curve and Orchard crates come through
+[`voting-crypto-deps`](https://crates.io/crates/voting-crypto-deps), as Valar's circuits take
+them, pinned exactly. On `lrz` they are named here directly, and the ones that decide the
+circuit's key are pinned exactly. Only `circuit/src/backend.rs` and `circuit/src/backend/` name
+either family.
+
+| | `zakura` | `lrz` |
+|---|---|---|
+| Orchard | `zakura-orchard` 7.0.1-rc.3 | `orchard` 0.17 |
+| Proofs | `zakura-halo2-proofs` 7.0.1-rc.3 | `halo2_proofs` 0.4.2 |
+| Gadgets | `zakura-halo2-gadgets` 7.0.1-rc.3 | `halo2_gadgets` 0.6.0 |
+| Curves | `zakura-pasta-curves` 7.0.1-rc.3 | `pasta_curves` 0.6 |
+
+The circuit adds no gates of its own, and a test pins its verifying key on both.
+
+Also: `zcash_address` 0.15 to read the Orchard part of a registered address, which is the same on
+both backends, and `rusqlite` 0.37 with bundled SQLite. Rust 1.97 or newer.
+
+Dependabot checks every dependency weekly. A new `voting-crypto-deps` release arrives as a pull
+request, and CI on it shows whether the circuit's key is still the saved one.
 
 ## What is not here yet
 
 - A real voting server. Only the stand-in exists.
 - The network code behind the `VotingServer` interface.
 - A way to list the registry's names as of a past block.
-- Coin-holder voting through this crate, and a choice of backend.
+- Coin-holder voting through this crate.
 - An outside audit.
 
 ## License

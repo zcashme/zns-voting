@@ -8,12 +8,12 @@ pub(super) use name_is_listed::{calculate_voter_entry, calculate_voter_list_root
 pub(super) use nullifier_is_right::calculate_nullifier;
 pub(super) use signing_key_is_mine::calculate_randomized_key;
 
-use halo2_gadgets::poseidon::{
+use crate::backend::halo2_gadgets::poseidon::{
     primitives::{ConstantLength, P128Pow5T3},
     Hash, Pow5Chip,
 };
-use halo2_proofs::{circuit::Layouter, plonk};
-use pasta_curves::pallas;
+use crate::backend::halo2_proofs::{circuit::Layouter, plonk};
+use crate::backend::pasta_curves::pallas;
 
 use super::{shared_values::FieldCell, NameVoteConfig};
 

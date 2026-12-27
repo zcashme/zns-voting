@@ -2,7 +2,7 @@
 name = "zns-voting"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.97"
 description = "Anonymous voting by owners of Zcash names"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/zcashme/zns-voting"
@@ -14,19 +14,21 @@ resolver = "2"
 members = ["circuit", "voter-list"]
 
 [dependencies]
-orchard = { version = "=0.17.0", default-features = false }
-pasta_curves = "0.6"
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
-zns-voter-list = { path = "voter-list" }
-zns-voting-circuit = { path = "circuit" }
+zns-voter-list = { path = "voter-list", default-features = false }
+zns-voting-circuit = { path = "circuit", default-features = false }
 
 [features]
+default = ["zakura"]
+# Exactly one backend. `zakura` is the default, to match zcash_voting's.
+zakura = ["zns-voting-circuit/zakura", "zns-voter-list/zakura"]
+lrz = ["zns-voting-circuit/lrz", "zns-voter-list/lrz"]
 # A voting server that runs in memory, for tests and examples.
 stand-in-server = []
 
 [dev-dependencies]
-zns-voting = { path = ".", features = ["stand-in-server"] }
+zns-voting = { path = ".", default-features = false, features = ["stand-in-server"] }
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 zcash_address = { version = "0.15", default-features = false }
 

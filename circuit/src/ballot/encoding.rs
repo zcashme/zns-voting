@@ -1,4 +1,4 @@
-use pasta_curves::{group::ff::PrimeField, pallas};
+use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 
 use super::{Ballot, BallotBatch, BallotError, Vote, VoteFields, BALLOT_SIZE, VOTE_SIZE};
 use crate::name_vote::{NameVoteProof, RandomizedKey, StatementError, PROOF_SIZE};

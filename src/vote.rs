@@ -1,11 +1,11 @@
 use std::fmt;
 
-use orchard::{
+use crate::backend::orchard::{
     keys::FullViewingKey,
     primitives::redpallas::{Signature, SpendAuth},
 };
-use pasta_curves::group::ff::PrimeField;
-use pasta_curves::{group::ff::Field, pallas};
+use crate::backend::pasta_curves::group::ff::PrimeField;
+use crate::backend::pasta_curves::{group::ff::Field, pallas};
 use rand::CryptoRng;
 
 use crate::eligibility::OwnedVoter;

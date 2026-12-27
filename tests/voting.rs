@@ -1,7 +1,7 @@
 mod support;
 
-use pasta_curves::pallas;
 use support::*;
+use zns_voting::backend::pasta_curves::pallas;
 use zns_voting::{
     ballot::{Ballot, BallotBatch, BallotError},
     eligibility::owned_voters,

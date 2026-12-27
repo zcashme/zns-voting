@@ -1,6 +1,6 @@
 use std::thread;
 
-use orchard::{
+use crate::backend::orchard::{
     keys::{FullViewingKey, IncomingViewingKey, Scope},
     Address,
 };
@@ -21,7 +21,7 @@ pub struct OwnedVoter {
 
 impl OwnedVoter {
     /// The root of the list this voter was found on.
-    pub fn voter_list_root(&self) -> pasta_curves::pallas::Base {
+    pub fn voter_list_root(&self) -> crate::backend::pasta_curves::pallas::Base {
         let entry = voter_entry_hash(name_to_field(&self.name), &self.address);
         self.path.root(entry)
     }

@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
-use orchard::keys::FullViewingKey;
-use pasta_curves::pallas;
+use crate::backend::orchard::keys::FullViewingKey;
+use crate::backend::pasta_curves::pallas;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
 use zns_voting_circuit::{ballot::MAX_BATCH_VOTES, name_vote::NameVoteProvingKey, poll::Round};

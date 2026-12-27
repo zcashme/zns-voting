@@ -1,10 +1,10 @@
-use halo2_gadgets::ecc::{FixedPoint, ScalarFixed};
-use halo2_proofs::{
+use crate::backend::composition::OrchardFixedBasesFull;
+use crate::backend::halo2_gadgets::ecc::{FixedPoint, ScalarFixed};
+use crate::backend::halo2_proofs::{
     circuit::{Layouter, Value},
     plonk,
 };
-use orchard::constants::OrchardFixedBasesFull;
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 use crate::name_vote::{
     shared_values::{FieldCell, SharedValues},

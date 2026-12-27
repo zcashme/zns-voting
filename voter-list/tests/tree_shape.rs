@@ -1,7 +1,7 @@
 mod support;
 
-use pasta_curves::pallas;
 use support::*;
+use zns_voter_list::backend::pasta_curves::pallas;
 use zns_voter_list::{Network, RegistrySnapshot, TooManyVoters, VoterTree, MAX_VOTERS};
 use zns_voting_circuit::{
     hashes::{name_to_field, voter_entry_hash, voter_tree_parent},
@@ -121,7 +121,10 @@ fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
     let tree = voter_tree(&[("alice", 1), ("bob", 2), ("carol", 3), ("dave", 2)]);
     let poll_id = pallas::Base::from(9);
     let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
-    let randomizer = <pallas::Scalar as pasta_curves::group::ff::Field>::random(&mut rng);
+    let randomizer =
+        <pallas::Scalar as zns_voter_list::backend::pasta_curves::group::ff::Field>::random(
+            &mut rng,
+        );
     let witness = NameVoteWitness::new(
         viewing_key(3),
         orchard_address(3),

@@ -1,7 +1,7 @@
 mod support;
 
-use pasta_curves::pallas;
 use support::{ballots::*, fixtures::*, rounds::*};
+use zns_voting_circuit::backend::pasta_curves::pallas;
 use zns_voting_circuit::{
     ballot::{Ballot, BallotBatch, BallotError, MAX_BATCH_VOTES, VOTE_SIZE},
     poll::Round,

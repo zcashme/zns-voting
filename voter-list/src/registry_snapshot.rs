@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt};
 
-use orchard::Address;
-use pasta_curves::pallas;
+use crate::backend::orchard::Address;
+use crate::backend::pasta_curves::pallas;
 use zcash_address::{
     unified::{self, Container, Receiver},
     ConversionError, TryFromAddress, ZcashAddress,

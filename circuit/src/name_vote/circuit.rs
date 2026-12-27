@@ -1,12 +1,16 @@
 use core::fmt;
 
-use halo2_gadgets::sinsemilla::chip::SinsemillaChip;
-use halo2_proofs::{
+use crate::backend::halo2_gadgets::sinsemilla::chip::SinsemillaChip;
+use crate::backend::halo2_proofs::{
     circuit::{floor_planner, Layouter, Value},
     plonk::{self, ConstraintSystem},
 };
-use orchard::keys::SpendValidatingKey;
-use pasta_curves::{group::Curve, pallas};
+use crate::backend::orchard::keys::SpendValidatingKey;
+use crate::backend::pasta_curves::{group::Curve, pallas};
+use crate::backend::{
+    diversified_base, nullifier_key, transmission_key, transmission_point, viewing_randomness,
+    CircuitValue,
+};
 
 use super::{
     checks::{
@@ -38,14 +42,16 @@ impl From<&NameVoteWitness> for NameVoteCircuit {
         let viewing_key = &witness.viewing_key;
         let spend_validating_key = SpendValidatingKey::from(viewing_key.clone());
         Self {
-            spend_validating_key: Value::known(
-                pallas::Point::from(&spend_validating_key).to_affine(),
+            spend_validating_key: Value::known(spend_validating_key.circuit_value().to_affine()),
+            nullifier_deriving_key: Value::known(nullifier_key(viewing_key).circuit_value()),
+            commit_ivk_randomness: Value::known(
+                viewing_randomness(viewing_key, witness.address_scope).circuit_value(),
             ),
-            nullifier_deriving_key: Value::known(viewing_key.nk().inner()),
-            commit_ivk_randomness: Value::known(viewing_key.rivk(witness.address_scope).inner()),
             randomizer: Value::known(witness.randomizer),
-            diversified_base: Value::known(witness.address.g_d().to_affine()),
-            transmission_key: Value::known(witness.address.pk_d().inner().to_affine()),
+            diversified_base: Value::known(diversified_base(&witness.address).to_affine()),
+            transmission_key: Value::known(
+                transmission_point(&transmission_key(&witness.address)).to_affine(),
+            ),
             name: Value::known(witness.name),
             is_right_child: witness.path.is_right_child().map(Value::known),
             siblings: witness.path.siblings().map(Value::known),

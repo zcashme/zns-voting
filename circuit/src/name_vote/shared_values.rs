@@ -1,10 +1,10 @@
-use halo2_gadgets::ecc::{chip::EccChip, NonIdentityPoint};
-use halo2_proofs::{
+use crate::backend::composition::{assign_free_advice, OrchardFixedBases};
+use crate::backend::halo2_gadgets::ecc::{chip::EccChip, NonIdentityPoint};
+use crate::backend::halo2_proofs::{
     circuit::{AssignedCell, Layouter},
     plonk,
 };
-use orchard::{circuit::gadget::assign_free_advice, constants::OrchardFixedBases};
-use pasta_curves::pallas;
+use crate::backend::pasta_curves::pallas;
 
 use super::{statement::public_input_row, NameVoteCircuit, NameVoteConfig};
 use crate::hashes::{label_to_field, NULLIFIER_LABEL, VOTER_ENTRY_LABEL};

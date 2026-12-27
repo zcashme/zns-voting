@@ -1,3 +1,4 @@
+pub mod backend;
 pub mod ballot;
 pub mod hashes;
 pub mod name_vote;
