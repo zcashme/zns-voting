@@ -15,7 +15,7 @@ members = ["circuit", "voter-list"]
 
 [dependencies]
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 zns-voter-list = { path = "voter-list", default-features = false }
 zns-voting-circuit = { path = "circuit", default-features = false }
 
