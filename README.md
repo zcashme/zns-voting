@@ -131,16 +131,17 @@ any resolver.
 
 ## Dependency Strategy
 
-The proof, curve and Orchard crates come through
+On `zakura`, the proof, curve and Orchard crates come through
 [`voting-crypto-deps`](https://crates.io/crates/voting-crypto-deps), as Valar's circuits take
-them. Nothing in this workspace names one family. Its version is pinned exactly, and it sets the
-versions behind each backend:
+them, pinned exactly. On `lrz` they are named here directly, and the ones that decide the
+circuit's key are pinned exactly. Only `circuit/src/backend.rs` and `circuit/src/backend/` name
+either family.
 
 | | `zakura` | `lrz` |
 |---|---|---|
-| Orchard | `zakura-orchard` 7.0.1-rc.3 | `orchard` 0.16 |
-| Proofs | `zakura-halo2-proofs` 7.0.1-rc.3 | `halo2_proofs` 0.4 |
-| Gadgets | `zakura-halo2-gadgets` 7.0.1-rc.3 | `halo2_gadgets` 0.6 |
+| Orchard | `zakura-orchard` 7.0.1-rc.3 | `orchard` 0.17 |
+| Proofs | `zakura-halo2-proofs` 7.0.1-rc.3 | `halo2_proofs` 0.4.2 |
+| Gadgets | `zakura-halo2-gadgets` 7.0.1-rc.3 | `halo2_gadgets` 0.6.0 |
 | Curves | `zakura-pasta-curves` 7.0.1-rc.3 | `pasta_curves` 0.6 |
 
 The circuit adds no gates of its own, and a test pins its verifying key on both.

@@ -12,13 +12,32 @@ publish = false
 [dependencies]
 blake2b_simd = "1"
 rand = { version = "0.10", default-features = false }
-voting-crypto-deps = { version = "=0.6.1-rc.3", default-features = false }
+
+# The `zakura` backend.
+voting-crypto-deps = { version = "=0.6.1-rc.3", default-features = false, optional = true }
+
+# The `lrz` backend. The first three decide the circuit's key, so they are pinned exactly.
+halo2_gadgets = { version = "=0.6.0", default-features = false, optional = true }
+halo2_proofs = { version = "=0.4.2", default-features = false, features = ["batch", "floor-planner-v1-legacy-pdqsort"], optional = true }
+orchard = { version = "=0.17.0", default-features = false, features = ["circuit", "unstable-voting-circuits"], optional = true }
+pasta_curves = { version = "0.6", optional = true }
+sinsemilla = { version = "0.2", optional = true }
+zip32 = { version = "0.3", optional = true }
 
 [features]
 default = ["zakura"]
 # Exactly one backend. `zakura` is the default, to match zcash_voting's.
-zakura = ["voting-crypto-deps/default"]
-lrz = ["voting-crypto-deps/lrz"]
+zakura = ["dep:voting-crypto-deps", "voting-crypto-deps/default"]
+lrz = [
+    "dep:halo2_gadgets",
+    "dep:halo2_proofs",
+    "dep:orchard",
+    "dep:pasta_curves",
+    "dep:sinsemilla",
+    "dep:zip32",
+    "halo2_proofs/multicore",
+    "orchard/multicore",
+]
 
 [dev-dependencies]
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
