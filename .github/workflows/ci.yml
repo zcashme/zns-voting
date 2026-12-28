@@ -40,7 +40,7 @@ jobs:
       matrix:
         backend:
           - { name: zakura, flags: "" }
-          - { name: lrz, flags: "--no-default-features --features lrz" }
+          - { name: lrz, flags: "--no-default-features --features lrz,coinholder" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,6 +50,28 @@ jobs:
         with:
           key: ${{ matrix.backend.name }}
       - run: cargo clippy --locked --workspace --all-targets ${{ matrix.backend.flags }} -- -D warnings
+
+  names-only:
+    name: Names only (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [zakura, lrz]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: names-only-${{ matrix.backend }}
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features --features ${{ matrix.backend }} -- -D warnings
+      - name: Without the coinholder feature, zcash_voting is not in the build
+        run: |
+          cargo tree --locked -p zns-voting -e normal --no-default-features --features ${{ matrix.backend }} > tree.txt
+          ! grep -q zcash_voting tree.txt
 
   test:
     name: Test (${{ matrix.backend.name }})
@@ -61,8 +83,8 @@ jobs:
         backend:
           - { name: zakura, flags: "", example: "--features stand-in-server" }
           - name: lrz
-            flags: "--no-default-features --features lrz"
-            example: "--no-default-features --features lrz,stand-in-server"
+            flags: "--no-default-features --features lrz,coinholder"
+            example: "--no-default-features --features lrz,coinholder,stand-in-server"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -16,14 +16,17 @@ members = ["circuit", "voter-list"]
 [dependencies]
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+zcash_voting = { version = "=5.5.2-rc.9", default-features = false, optional = true }
 zns-voter-list = { path = "voter-list", default-features = false }
 zns-voting-circuit = { path = "circuit", default-features = false }
 
 [features]
-default = ["zakura"]
+default = ["zakura", "coinholder"]
 # Exactly one backend. `zakura` is the default, to match zcash_voting's.
-zakura = ["zns-voting-circuit/zakura", "zns-voter-list/zakura"]
-lrz = ["zns-voting-circuit/lrz", "zns-voter-list/lrz"]
+zakura = ["zns-voting-circuit/zakura", "zns-voter-list/zakura", "zcash_voting?/zakura"]
+lrz = ["zns-voting-circuit/lrz", "zns-voter-list/lrz", "zcash_voting?/lrz"]
+# Voting with ZEC as well as names: Valar's zcash_voting, as `zns_voting::zcash_voting`.
+coinholder = ["dep:zcash_voting"]
 # A voting server that runs in memory, for tests and examples.
 stand-in-server = []
 

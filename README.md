@@ -53,9 +53,10 @@ have different nullifiers and cannot be linked to each other.
 ## Building
 
 ```
-cargo test --workspace                                   every test but the slow ones, on Zakura
-cargo test --workspace --no-default-features --features lrz      the same on the standard crates
-cargo test --workspace -- --ignored --skip rewrite       the slow ones: every cell, a million voters
+cargo test --workspace                               every test but the slow ones, on Zakura
+cargo test --workspace --no-default-features --features lrz,coinholder
+                                                     the same on the standard crates
+cargo test --workspace -- --ignored --skip rewrite   the slow ones: every cell, a million voters
 cargo run --example run_a_poll --features stand-in-server
 cd lean && lake build                                    check the Lean proofs
 python3 circuit/tests/mutations/circuit.py               remove each rule in turn; a test must fail
@@ -73,7 +74,7 @@ two features is on:
 | Feature | Family | A wallet writes |
 |---|---|---|
 | `zakura` (default) | The Zakura crates | `zns-voting = "…"` |
-| `lrz` | The standard Zcash crates | `zns-voting = { version = "…", default-features = false, features = ["lrz"] }` |
+| `lrz` | The standard Zcash crates | `zns-voting = { version = "…", default-features = false, features = ["lrz", "coinholder"] }` |
 
 Both on, or neither, is a build error that says what to do. `zakura` is the default because
 `zcash_voting`'s is: Cargo merges features, so two different defaults in one wallet would turn
@@ -84,6 +85,22 @@ fingerprint. A vote made on one backend is accepted on the other.
 
 Types such as `FullViewingKey` and `Address` are the chosen family's own, re-exported as
 `zns_voting::backend::orchard`. A wallet passes in the keys it already has.
+
+## Coinholder voting
+
+Coinholder voting, where a vote weighs as much as the ZEC behind it, is Valar's
+[`zcash_voting`](https://crates.io/crates/zcash_voting). It is here unchanged as
+`zns_voting::zcash_voting`, on the same backend, so a wallet needs one dependency for both kinds of
+vote. The two share no proofs, polls or saved state.
+
+```rust
+use zns_voting::{BallotIntent, RoundDriver}; // name votes
+use zns_voting::zcash_voting; // coinholder votes: zcash_voting::RoundDriver, and so on
+```
+
+It is on by default. A wallet that wants name votes only leaves out the `coinholder` feature:
+`default-features = false, features = ["zakura"]`. A wallet that already depends on `zcash_voting`
+should do the same, so that it does not end up with two versions of it.
 
 ## Wallet API Lifecycle
 
@@ -157,7 +174,6 @@ request, and CI on it shows whether the circuit's key is still the saved one.
 - A real voting server. Only the stand-in exists.
 - The network code behind the `VotingServer` interface.
 - A way to list the registry's names as of a past block.
-- Coin-holder voting through this crate.
 - An outside audit.
 
 ## License
