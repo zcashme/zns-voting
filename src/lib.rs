@@ -9,6 +9,19 @@ pub mod storage;
 pub mod vote;
 pub mod voting_server;
 
+pub use round_driver::{
+    RoundDriveEvent, RoundDrivePolicy, RoundDriveReporter, RoundDriver, RoundHostSource,
+    RoundQuiescence, RoundRunReport, RunControl,
+};
+pub use round_executor::{
+    BatchSigningRequest, RoundBinding, RoundExecutor, RoundHostContext, VotingError,
+};
+pub use round_plan::{BallotIntent, Decision, NextStep, RoundPlan, VoterListState};
+pub use storage::VotingDb;
+pub use voting_server::VotingServer;
+/// Voting with ZEC instead of a name: Valar's crate, unchanged.
+#[cfg(feature = "coinholder")]
+pub use zcash_voting;
 pub use zns_voter_list as voter_list;
 pub use zns_voting_circuit::{
     ballot,

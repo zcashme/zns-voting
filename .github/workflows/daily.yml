@@ -24,7 +24,7 @@ jobs:
       matrix:
         backend:
           - { name: zakura, flags: "" }
-          - { name: lrz, flags: "--no-default-features --features lrz" }
+          - { name: lrz, flags: "--no-default-features --features lrz,coinholder" }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -12,3 +12,6 @@ First version. Not audited.
 - Lean proofs of what the circuit accepts and what that guarantees.
 - Two backends, `zakura` (the default, through `voting-crypto-deps`) and `lrz` (Orchard 0.17).
   The circuit's key is the same on both.
+- `coinholder` feature, on by default: Valar's `zcash_voting` 5.5.2-rc.9, unchanged, as
+  `zns_voting::zcash_voting`.
+- The round session's types are importable straight from `zns_voting`.
