@@ -10,7 +10,7 @@ use rand::CryptoRng;
 
 use crate::eligibility::OwnedVoter;
 use zns_voting_circuit::{
-    ballot::{message_to_sign, Ballot, BallotBatch, Vote, VoteFields, MAX_BATCH_VOTES},
+    ballot::{message_to_sign, BallotBatch, Vote, VoteFields, MAX_BATCH_VOTES},
     hashes::name_to_field,
     name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteWitness, RandomizedKey, PROOF_SIZE},
     poll::{AnswerError, Round},
@@ -168,14 +168,18 @@ impl ProvenVotes {
     }
 
     /// For exactly one choice. `signature` answers the one signing request.
-    pub fn into_ballot(self, signature: [u8; 64]) -> Result<Ballot, VoteError> {
+    #[cfg(test)]
+    pub fn into_ballot(
+        self,
+        signature: [u8; 64],
+    ) -> Result<zns_voting_circuit::ballot::Ballot, VoteError> {
         if self.votes.len() != 1 {
             return Err(VoteError::NotASingleVote);
         }
         let round_id = self.round_id;
         let mut votes = self.into_signed_votes(&[signature])?;
         let vote = votes.pop().expect("there is one vote");
-        Ok(Ballot { round_id, vote })
+        Ok(zns_voting_circuit::ballot::Ballot { round_id, vote })
     }
 
     /// `signatures` answer the signing requests, in their order.

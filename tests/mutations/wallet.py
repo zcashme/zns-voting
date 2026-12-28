@@ -6,7 +6,7 @@
 import pathlib, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "mutations"))
-from runner import cargo_test, run, tests
+from runner import cargo_test, run
 
 ELIGIBILITY = "src/eligibility.rs"
 VOTE = "src/vote.rs"
@@ -44,4 +44,4 @@ CHANGES = {
     "a mask is printed": [(VOTE, 'formatter.write_str("SigningRequest(hidden)")', 'write!(formatter, "SigningRequest({:?})", self.randomizer)')],
 }
 
-run(".", CHANGES, [tests("eligibility", "voting")])
+run(".", CHANGES, [cargo_test("--lib", "tests::eligibility"), cargo_test("--lib", "tests::voting::")])

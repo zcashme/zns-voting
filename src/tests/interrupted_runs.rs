@@ -1,11 +1,9 @@
-mod support;
-
-use support::{rounds::*, *};
-use zns_voting::round_driver::{RoundDrivePolicy, RoundQuiescence};
+use super::support::{rounds::*, *};
+use crate::round_driver::RoundQuiescence;
 
 const EVERY_QUESTION: [(u32, u32); 3] = [(1, 1), (2, 0), (3, 3)];
-const ALICES_VOTES_COUNTED_ONCE: [&[u64]; 3] = [&[0, 3], &[3, 0, 0], &[0, 0, 0, 3]];
-const ONE_STEP: RoundDrivePolicy = RoundDrivePolicy { max_dispatches: 1 };
+const ALICES_VOTES_COUNTED_ONCE: [&[u64]; 3] = [&[0, 1], &[1, 0, 0], &[0, 0, 0, 1]];
+const ONE_STEP: usize = 1;
 
 /// A wallet app that can be killed: everything it holds in memory is dropped, and only the
 /// database file is left.
@@ -45,7 +43,7 @@ fn killing_the_app_after_every_step_counts_each_vote_once() {
         let executor = app.started();
         match run_at(&executor, DURING_THE_ROUND, ONE_STEP).quiescence {
             RoundQuiescence::NoWorkLeft => break,
-            RoundQuiescence::NeedsSignatures { .. } => {
+            RoundQuiescence::NeedsSignatures => {
                 let requests = executor.signing_requests().unwrap();
                 drop(executor);
                 let signatures = alice().sign_all(&requests[0].requests);
@@ -53,7 +51,7 @@ fn killing_the_app_after_every_step_counts_each_vote_once() {
                     .provide_signatures(requests[0].batch_id, &signatures)
                     .unwrap();
             }
-            RoundQuiescence::PassBudgetExhausted => {}
+            RoundQuiescence::TooManySteps => {}
             other => panic!("{other:?}"),
         }
     }
@@ -93,7 +91,7 @@ fn a_signature_asked_for_before_a_restart_fits_after_it() {
 
     assert!(matches!(
         run(&app.started()).quiescence,
-        RoundQuiescence::NeedsSignatures { .. }
+        RoundQuiescence::NeedsSignatures
     ));
     assert_eq!(app.started().signing_requests().unwrap().len(), 1);
     let signatures = alice().sign_all(&before[0].requests);
@@ -130,7 +128,7 @@ fn a_vote_sent_just_before_the_app_dies_is_not_sent_again() {
 
     let report = run(&app.started());
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
-    assert_eq!(report.plan.unwrap().counted_votes, 9);
+    assert_eq!(app.started().plan().unwrap().counted_votes, 3);
     assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
     assert_eq!(app.poll.server.received_batch_count(), 1);
 }

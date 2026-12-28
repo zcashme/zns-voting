@@ -1,22 +1,17 @@
-mod support;
-
-use support::{rounds::*, *};
-use zns_voting::{
+use super::support::{rounds::*, *};
+use crate::{
     round_driver::RoundQuiescence,
-    round_executor::VotingError,
+    round_executor::StepError,
     round_plan::{BallotIntent, Decision},
     storage::StorageError,
 };
 
 const EVERY_QUESTION: [(u32, u32); 3] = [(1, 1), (2, 0), (3, 3)];
 
-fn conflict_on(
-    question: u32,
-    result: Result<zns_voting::round_plan::RoundPlan, VotingError>,
-) -> bool {
+fn conflict_on(question: u32, result: Result<crate::round_plan::RoundPlan, StepError>) -> bool {
     matches!(
         result,
-        Err(VotingError::Storage(StorageError::IntentConflictsWithSentVote { question_number }))
+        Err(StepError::Storage(StorageError::IntentConflictsWithSentVote { question_number }))
             if question_number == question
     )
 }
@@ -114,7 +109,7 @@ fn a_skipped_question_can_be_answered_later() {
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     assert_eq!(
         poll.server.totals(),
-        [vec![0, 3], vec![0, 0, 0], vec![0, 0, 0, 0]]
+        [vec![0, 1], vec![0, 0, 0], vec![0, 0, 0, 0]]
     );
 
     executor.set_ballot_intents(&choices(&[(2, 1)])).unwrap();
@@ -122,9 +117,9 @@ fn a_skipped_question_can_be_answered_later() {
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     assert_eq!(
         poll.server.totals(),
-        [vec![0, 3], vec![0, 3, 0], vec![0, 0, 0, 0]]
+        [vec![0, 1], vec![0, 1, 0], vec![0, 0, 0, 0]]
     );
-    assert_eq!(report.plan.unwrap().counted_votes, 6);
+    assert_eq!(executor.plan().unwrap().counted_votes, 2);
     assert!(conflict_on(
         1,
         executor.set_ballot_intents(&choices(&[(1, 0)]))
@@ -151,7 +146,7 @@ fn decisions_are_saved_all_together_or_not_at_all() {
         let with_one_invalid = choices(&[(1, 1), (2, 0), invalid]);
         assert!(matches!(
             executor.set_ballot_intents(&with_one_invalid),
-            Err(VotingError::NoSuchAnswer)
+            Err(StepError::NoSuchAnswer)
         ));
     }
     let skip_of_no_question = BallotIntent {

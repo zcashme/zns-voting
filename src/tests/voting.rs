@@ -1,8 +1,6 @@
-mod support;
-
-use support::*;
-use zns_voting::backend::pasta_curves::pallas;
-use zns_voting::{
+use super::support::*;
+use crate::backend::pasta_curves::pallas;
+use crate::{
     ballot::{Ballot, BallotBatch, BallotError},
     eligibility::owned_voters,
     poll::Round,
@@ -261,7 +259,7 @@ fn keys_and_masks_are_not_printed() {
 
 #[test]
 fn fifty_votes_can_be_sent_together() {
-    use zns_voting::poll::{Question, RoundSetup, VoteOption};
+    use crate::poll::{Question, RoundSetup, VoteOption};
     let voter_tree = example_voter_tree();
     let options = || {
         ["Yes", "No"]

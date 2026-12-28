@@ -16,7 +16,7 @@ pub enum Decision {
     Skipped,
 }
 
-/// Every one of the wallet's listed names votes this way on the question.
+/// The name votes this way on the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BallotIntent {
     /// Question number 1 is the round's first.
@@ -26,9 +26,9 @@ pub struct BallotIntent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NextStep {
-    /// Fetch the voter list, check it against the round, find the wallet's names.
+    /// Fetch the voter list, check it against the round, find the account's names.
     LoadVoterList,
-    /// Prove a vote for every name and decided question that has none yet.
+    /// Prove a vote for every decided question that has none yet.
     ProveVotes,
     /// Hand a signed batch to the server.
     SubmitBatch { batch_id: i64 },
@@ -49,8 +49,8 @@ pub struct RoundPlan {
     /// What the SDK can do now without the wallet, first things first.
     pub next_steps: Vec<NextStep>,
     pub voter_list: VoterListState,
-    /// The wallet's names on the voter list.
-    pub owned_names: Vec<String>,
+    /// Whether the voter list has the name at one of the account's addresses.
+    pub is_eligible: bool,
     /// Questions with neither a choice nor a skip. Nothing is sent while any is open.
     pub open_questions: Vec<u32>,
     /// Proven batches the wallet has not signed yet.
@@ -66,7 +66,6 @@ pub struct RoundPlan {
 /// A decided vote that no batch holds yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UnprovenVote {
-    pub(crate) name: String,
     pub(crate) question_number: u32,
     pub(crate) option_index: u32,
 }
@@ -88,7 +87,7 @@ pub(crate) fn plan_round(
     let mut plan = RoundPlan {
         next_steps: Vec::new(),
         voter_list,
-        owned_names: Vec::new(),
+        is_eligible: false,
         open_questions,
         batches_awaiting_signatures: Vec::new(),
         refused_batches: Vec::new(),
@@ -100,9 +99,14 @@ pub(crate) fn plan_round(
         VoterListState::DoesNotMatchRound => {}
         VoterListState::Loaded => {
             let owned_voters = store.owned_voters()?;
-            plan.owned_names = owned_voters.into_iter().map(|voter| voter.name).collect();
+            let mut owned_names = owned_voters.iter().map(|voter| &voter.name);
+            plan.is_eligible = owned_names.any(|name| name == store.voter_name);
             let batches = store.batches()?;
-            let unproven_votes = unproven_votes(&plan.owned_names, &intents, &batches);
+            let unproven_votes = if plan.is_eligible {
+                unproven_votes(&intents, &batches)
+            } else {
+                Vec::new()
+            };
             add_batch_work(&mut plan, &batches);
             plan.owed_votes += unproven_votes.len();
             if !unproven_votes.is_empty() && plan.open_questions.is_empty() {
@@ -145,28 +149,21 @@ fn add_batch_work(plan: &mut RoundPlan, batches: &[StoredBatch]) {
     plan.next_steps.extend(submissions);
 }
 
-fn unproven_votes(
-    owned_names: &[String],
-    intents: &BTreeMap<u32, Decision>,
-    batches: &[StoredBatch],
-) -> Vec<UnprovenVote> {
+fn unproven_votes(intents: &BTreeMap<u32, Decision>, batches: &[StoredBatch]) -> Vec<UnprovenVote> {
     let mut unproven_votes = Vec::new();
     for (question_number, decision) in intents {
         let Decision::Choice(option_index) = decision else {
             continue;
         };
-        for name in owned_names {
-            let holds_this_vote = |batch: &StoredBatch| {
-                let mut votes = batch.votes.iter();
-                votes.any(|vote| vote.name == *name && vote.question_number == *question_number)
-            };
-            if !batches.iter().any(holds_this_vote) {
-                unproven_votes.push(UnprovenVote {
-                    name: name.clone(),
-                    question_number: *question_number,
-                    option_index: *option_index,
-                });
-            }
+        let holds_this_vote = |batch: &StoredBatch| {
+            let mut votes = batch.votes.iter();
+            votes.any(|vote| vote.question_number == *question_number)
+        };
+        if !batches.iter().any(holds_this_vote) {
+            unproven_votes.push(UnprovenVote {
+                question_number: *question_number,
+                option_index: *option_index,
+            });
         }
     }
     unproven_votes

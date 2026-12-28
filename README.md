@@ -5,11 +5,34 @@ and nobody learns which name cast which vote.
 
 **Not audited. Do not use it for real votes yet.**
 
+## Voting from a wallet
+
+```rust
+let voting_client = VotingClient::open("votes.sqlite", Network::Main, voting_server)?;
+let answers = round.answers().choose("Fund project X?", "Support")?;
+
+// Proves the key owns `alice` without telling the server which name voted.
+voting_client.vote("alice", &spending_key, &answers).await?;
+```
+
+[`examples/vote.rs`](examples/vote.rs) is the whole program.
+
+- **One call votes with one name.** A wallet with several names calls once for each. Names voted
+  close together, or from one IP address, can still be linked by whoever runs the server.
+- **After an error or a crash, call `vote` again** with the same answers. It carries on from the
+  saved state, and no vote is counted twice. Dropping the future stops it.
+- **An answer cannot change once its vote has been sent.** A question left out gets no vote, and
+  can be answered in a later call.
+- **The spending key is borrowed to sign and never saved.** A hardware wallet implements
+  `VoteSigner` for its device and passes that instead, so the key stays on it.
+- **The wallet fetches and authenticates the round.** The SDK never does.
+- **Keep `votes.sqlite` private.** It holds what links a vote to its name.
+
 ## Workspace Crates
 
 | Crate | Folder | Description |
 |---|---|---|
-| `zns-voting` | `.` | The wallet SDK. A wallet records answers, signs when asked and calls run; the SDK owns every step in between. |
+| `zns-voting` | `.` | The wallet SDK. A wallet makes one call to vote; the SDK owns every step. |
 | `zns-voter-list` | `voter-list/` | Turns the registry's names and addresses at one block into the voter tree and its root. |
 | `zns-voting-circuit` | `circuit/` | The Halo 2 proof that a vote comes from the owner of a listed name, plus rounds, ballots and the one check a voting server runs on them. |
 
@@ -17,20 +40,17 @@ and nobody learns which name cast which vote.
 
 ```
 zns-voting
-├── round_driver ───── runs a round until nothing more can be done, and says why it stopped
-├── round_executor ─── does one step: load the list, prove, send, confirm
-├── round_plan ─────── reads saved state and says what is left
-├── storage ────────── SQLite: answers, proofs, and how far each vote has got
+├── voting_client ──── the wallet's API: open, vote
+├── vote_signer ────── signs with a spending key or a hardware device
 ├── voting_server ──── the one connection, as an interface
-├── eligibility, vote  finding the wallet's names; proving and assembling ballots
+├── (private) ──────── planning, proving, sending and saving each vote
 ├── zns-voter-list ─── names + addresses → tree → root
 └── zns-voting-circuit
     ├── name_vote ──── the proof
     ├── poll ───────── a round, its questions, and each question's poll ID
+    ├── answers ────── a voter's answers to a round
     └── ballot ─────── a ballot's bytes and whether it counts
 ```
-
-The SDK never fetches a round. The wallet reads and authenticates it and binds it to the session.
 
 ## How a vote works
 
@@ -46,7 +66,8 @@ Its root goes into the round. A vote proves, without showing which entry:
 
 The vote's answer is signed under `rk` with the wallet's spending key. A name has one nullifier
 per question, so a second vote on the same question is refused. Answers to different questions
-have different nullifiers and cannot be linked to each other.
+have different nullifiers, but those sent in one call arrive together, so the server can tell they
+come from one voter.
 
 [`circuit/README.md`](circuit/README.md) has the details, the sizes and what is proven about it.
 
@@ -57,7 +78,7 @@ cargo test --workspace                               every test but the slow one
 cargo test --workspace --no-default-features --features lrz,coinholder
                                                      the same on the standard crates
 cargo test --workspace -- --ignored --skip rewrite   the slow ones: every cell, a million voters
-cargo run --example run_a_poll --features stand-in-server
+cargo run --example vote --features stand-in-server
 cd lean && lake build                                    check the Lean proofs
 python3 circuit/tests/mutations/circuit.py               remove each rule in turn; a test must fail
 ```
@@ -94,33 +115,13 @@ Coinholder voting, where a vote weighs as much as the ZEC behind it, is Valar's
 vote. The two share no proofs, polls or saved state.
 
 ```rust
-use zns_voting::{BallotIntent, RoundDriver}; // name votes
+use zns_voting::VotingClient; // name votes
 use zns_voting::zcash_voting; // coinholder votes: zcash_voting::RoundDriver, and so on
 ```
 
 It is on by default. A wallet that wants name votes only leaves out the `coinholder` feature:
 `default-features = false, features = ["zakura"]`. A wallet that already depends on `zcash_voting`
 should do the same, so that it does not end up with two versions of it.
-
-## Wallet API Lifecycle
-
-1. Open the voting database with `VotingDb::open`. Bind the round, the account's viewing key and
-   the voting server to a `RoundExecutor`.
-2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every name
-   the wallet owns. Nothing is sent while a question has neither. A skip means "not now" and can
-   become a choice later. An answer cannot change once its vote has been handed to the server.
-3. Call `RoundDriver::run`. It plans from saved state, loads the voter list and checks it against
-   the round's root, finds the wallet's names, proves, and returns a `RoundRunReport`.
-4. When the report says `NeedsSignatures`, read `signing_requests`, sign each outside the SDK and
-   hand the signatures to `provide_signatures`. The spending key never enters the SDK. Run again.
-5. Read the stop reason. `NoWorkLeft` means every vote was counted. The others say what the wallet
-   must do: `NeedsBallot`, `NoEligibleNames`, `ListDoesNotMatchRound`, `RoundEnded`,
-   `ChainTerminal`, `ServerUnreachable`, `Cancelled`.
-
-A run can be killed at any point. The next one reads the database and carries on, and no vote is
-sent twice.
-
-[`examples/run_a_poll.rs`](examples/run_a_poll.rs) runs a whole round with three wallets.
 
 ## What a voting server does
 

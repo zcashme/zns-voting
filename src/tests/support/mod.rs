@@ -1,25 +1,25 @@
 #![allow(dead_code)]
 
+use crate::backend::spend_auth_randomizer;
 use std::{
     future::Future,
     sync::{Arc, OnceLock},
     task::{self, Context, Wake},
     thread,
 };
-use zns_voting::backend::spend_auth_randomizer;
 
-use rand::{rand_core::UnwrapErr, rngs::SysRng};
-use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
-use zns_voting::backend::orchard::{
+use crate::backend::orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     Address,
 };
-use zns_voting::{
+use crate::{
     poll::{Question, Round, RoundSetup, VoteOption},
     vote::SigningRequest,
     voter_list::{Network, RegistrySnapshot, VoterTree},
-    NameVoteProvingKey, NameVoteVerifyingKey,
 };
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
+use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
+use zns_voting_circuit::name_vote::{NameVoteProvingKey, NameVoteVerifyingKey};
 
 pub fn proving_key() -> &'static NameVoteProvingKey {
     static KEY: OnceLock<NameVoteProvingKey> = OnceLock::new();
@@ -44,6 +44,19 @@ impl Wallet {
     pub fn new(seed: u8) -> Self {
         let spending_key = SpendingKey::from_bytes([seed; 32]).unwrap();
         Self { spending_key }
+    }
+
+    /// The name it votes with in tests of whole rounds: `alice` for Alice, or else `bob`.
+    pub fn voter_name(&self) -> &'static str {
+        if self.viewing_key() == alice().viewing_key() {
+            "alice"
+        } else {
+            "bob"
+        }
+    }
+
+    pub fn spending_key(&self) -> &SpendingKey {
+        &self.spending_key
     }
 
     pub fn viewing_key(&self) -> FullViewingKey {

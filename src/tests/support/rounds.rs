@@ -6,10 +6,10 @@ use std::{
     },
 };
 
-use zns_voting::{
+use crate::{
     poll::Round,
-    round_driver::{RoundDrivePolicy, RoundDriver, RoundQuiescence, RoundRunReport, RunControl},
-    round_executor::{RoundBinding, RoundExecutor, RoundHostContext},
+    round_driver::{run_round, RoundQuiescence, RoundRunReport, MAX_STEPS},
+    round_executor::{RoundBinding, RoundExecutor},
     round_plan::{BallotIntent, Decision},
     stand_in_server::StandInServer,
     storage::VotingDb,
@@ -26,9 +26,9 @@ pub const AT_THE_END: u64 = 1_800_000_000;
 pub type Executor = RoundExecutor<Arc<StandInServer>>;
 
 pub fn unified_registrations(
-    registrations: &[(&str, zns_voting::backend::orchard::Address)],
+    registrations: &[(&str, crate::backend::orchard::Address)],
 ) -> Vec<(String, String)> {
-    let unified = |(name, address): &(&str, zns_voting::backend::orchard::Address)| {
+    let unified = |(name, address): &(&str, crate::backend::orchard::Address)| {
         (name.to_string(), orchard_unified_address(address))
     };
     registrations.iter().map(unified).collect()
@@ -49,7 +49,7 @@ impl Poll {
     /// A server whose voter list may not be the one the round was made for.
     pub fn with_voter_list(
         round: Round,
-        registrations: &[(&str, zns_voting::backend::orchard::Address)],
+        registrations: &[(&str, crate::backend::orchard::Address)],
     ) -> Self {
         let server = StandInServer::new(round.clone(), unified_registrations(registrations));
         server.set_time(DURING_THE_ROUND);
@@ -62,6 +62,7 @@ impl Poll {
     pub fn executor(&self, database: Arc<VotingDb>, account_id: &str, wallet: &Wallet) -> Executor {
         let binding = RoundBinding {
             account_id: account_id.into(),
+            voter_name: wallet.voter_name().into(),
             network: Network::Main,
             round: self.round.clone(),
             viewing_key: wallet.viewing_key(),
@@ -82,9 +83,9 @@ impl Poll {
     }
 }
 
-pub fn shared_proving_key() -> Arc<zns_voting::NameVoteProvingKey> {
-    static KEY: OnceLock<Arc<zns_voting::NameVoteProvingKey>> = OnceLock::new();
-    Arc::clone(KEY.get_or_init(|| Arc::new(zns_voting::NameVoteProvingKey::build())))
+pub fn shared_proving_key() -> Arc<NameVoteProvingKey> {
+    static KEY: OnceLock<Arc<NameVoteProvingKey>> = OnceLock::new();
+    Arc::clone(KEY.get_or_init(|| Arc::new(NameVoteProvingKey::build())))
 }
 
 pub fn choices(decisions: &[(u32, u32)]) -> Vec<BallotIntent> {
@@ -103,14 +104,12 @@ pub fn skips(question_numbers: &[u32]) -> Vec<BallotIntent> {
     question_numbers.iter().map(intent).collect()
 }
 
-pub fn run_at(executor: &Executor, now_seconds: u64, policy: RoundDrivePolicy) -> RoundRunReport {
-    let host = move || RoundHostContext { now_seconds };
-    let driver = RoundDriver::new(executor).with_policy(policy);
-    block_on(driver.run(&host, &RunControl::default(), &|_| {}))
+pub fn run_at(executor: &Executor, now_seconds: u64, max_steps: usize) -> RoundRunReport {
+    block_on(run_round(executor, max_steps, &move || now_seconds))
 }
 
 pub fn run(executor: &Executor) -> RoundRunReport {
-    run_at(executor, DURING_THE_ROUND, RoundDrivePolicy::default())
+    run_at(executor, DURING_THE_ROUND, MAX_STEPS)
 }
 
 /// Signs every batch that waits for signatures, as the wallet's own signer would.
@@ -127,7 +126,7 @@ pub fn sign_waiting_batches(executor: &Executor, wallet: &Wallet) {
 pub fn run_and_sign(executor: &Executor, wallet: &Wallet) -> RoundRunReport {
     loop {
         let report = run(executor);
-        if !matches!(report.quiescence, RoundQuiescence::NeedsSignatures { .. }) {
+        if !matches!(report.quiescence, RoundQuiescence::NeedsSignatures) {
             return report;
         }
         sign_waiting_batches(executor, wallet);
@@ -146,6 +145,10 @@ impl DatabaseFile {
             COUNT.fetch_add(1, Ordering::Relaxed)
         );
         Self(std::env::temp_dir().join(name))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
     }
 
     /// Opens the file as a wallet does when it starts.

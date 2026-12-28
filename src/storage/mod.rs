@@ -27,13 +27,24 @@ impl VotingDb {
         Self::prepare(Connection::open(path)?)
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, StorageError> {
         Self::prepare(Connection::open_in_memory()?)
     }
 
     fn prepare(connection: Connection) -> Result<Self, StorageError> {
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
-        connection.execute_batch(schema::SCHEMA)?;
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let table_count: i64 =
+            connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
+        if version != schema::VERSION && (version != 0 || table_count != 0) {
+            return Err(StorageError::AnotherVersion);
+        }
+        connection.execute_batch(&format!(
+            "BEGIN; {} PRAGMA user_version = {}; COMMIT;",
+            schema::SCHEMA,
+            schema::VERSION
+        ))?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -86,11 +97,13 @@ pub(crate) struct StoredBatch {
     pub(crate) votes: Vec<BatchVote>,
 }
 
-/// One account's saved state for one round.
+/// One account's saved state for one round. The voter list is the account's; decisions and
+/// batches are one name's.
 pub(crate) struct RoundStore<'db> {
     pub(crate) db: &'db VotingDb,
     pub(crate) round_id: pallas::Base,
     pub(crate) account_id: &'db str,
+    pub(crate) voter_name: &'db str,
 }
 
 impl RoundStore<'_> {
@@ -197,10 +210,10 @@ impl RoundStore<'_> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
             "SELECT question_number, choice FROM ballot_intent
-             WHERE round_id = :round_id AND account_id = :account_id",
+             WHERE round_id = :round_id AND account_id = :account_id AND voter_name = :voter_name",
         )?;
         let rows = statement.query_map(
-            named_params! { ":round_id": round_id, ":account_id": account_id },
+            named_params! { ":round_id": round_id, ":account_id": account_id, ":voter_name": self.voter_name },
             |row| Ok((row.get::<_, u32>(0)?, row.get::<_, Option<u32>>(1)?)),
         )?;
         let mut intents = BTreeMap::new();
@@ -231,6 +244,7 @@ impl RoundStore<'_> {
                 let mut statement = transaction.prepare(&format!(
                     "SELECT DISTINCT vote_batch.batch_id FROM vote_batch JOIN batch_vote USING (batch_id)
                      WHERE round_id = :round_id AND account_id = :account_id
+                       AND voter_name = :voter_name
                        AND question_number = :question_number
                        AND stage {comparison} :sending
                        AND stage != :refused
@@ -239,7 +253,7 @@ impl RoundStore<'_> {
                 let rows = statement.query_map(
                     named_params! {
                         ":round_id": round_id,
-                        ":account_id": account_id,
+                        ":account_id": account_id, ":voter_name": self.voter_name,
                         ":question_number": question_number,
                         ":sending": BatchStage::Sending as i64,
                         ":refused": BatchStage::Refused as i64,
@@ -261,11 +275,11 @@ impl RoundStore<'_> {
                 )?;
             }
             transaction.execute(
-                "INSERT OR REPLACE INTO ballot_intent (round_id, account_id, question_number, choice)
-                 VALUES (:round_id, :account_id, :question_number, :choice)",
+                "INSERT OR REPLACE INTO ballot_intent (round_id, account_id, voter_name, question_number, choice)
+                 VALUES (:round_id, :account_id, :voter_name, :question_number, :choice)",
                 named_params! {
                     ":round_id": round_id,
-                    ":account_id": account_id,
+                    ":account_id": account_id, ":voter_name": self.voter_name,
                     ":question_number": question_number,
                     ":choice": choice,
                 },
@@ -279,10 +293,10 @@ impl RoundStore<'_> {
         let connection = self.db.connection();
         let mut statement = connection.prepare(
             "SELECT batch_id, stage, refusal FROM vote_batch
-             WHERE round_id = :round_id AND account_id = :account_id ORDER BY batch_id",
+             WHERE round_id = :round_id AND account_id = :account_id AND voter_name = :voter_name ORDER BY batch_id",
         )?;
         let rows = statement.query_map(
-            named_params! { ":round_id": round_id, ":account_id": account_id },
+            named_params! { ":round_id": round_id, ":account_id": account_id, ":voter_name": self.voter_name },
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         let mut batches = Vec::new();
@@ -329,11 +343,11 @@ impl RoundStore<'_> {
         let mut connection = self.db.connection();
         let transaction = connection.transaction()?;
         transaction.execute(
-            "INSERT INTO vote_batch (round_id, account_id, stage, proven_votes)
-             VALUES (:round_id, :account_id, :stage, :proven_votes)",
+            "INSERT INTO vote_batch (round_id, account_id, voter_name, stage, proven_votes)
+             VALUES (:round_id, :account_id, :voter_name, :stage, :proven_votes)",
             named_params! {
                 ":round_id": round_id,
-                ":account_id": account_id,
+                ":account_id": account_id, ":voter_name": self.voter_name,
                 ":stage": BatchStage::Proven as i64,
                 ":proven_votes": proven_votes,
             },
@@ -491,6 +505,8 @@ fn read_refusal(refusal: i64) -> Refusal {
 pub enum StorageError {
     Sqlite(rusqlite::Error),
     Corrupt,
+    /// The file was made by another version of this crate, or by another program.
+    AnotherVersion,
     /// This account already takes part in this round with another viewing key.
     AnotherViewingKey,
     /// The decision disagrees with a vote that was already handed to the server.
@@ -510,6 +526,9 @@ impl fmt::Display for StorageError {
         match self {
             Self::Sqlite(error) => write!(formatter, "the voting database failed: {error}"),
             Self::Corrupt => formatter.write_str("the voting database holds something unreadable"),
+            Self::AnotherVersion => {
+                formatter.write_str("the file is not a voting database this version can read")
+            }
             Self::AnotherViewingKey => {
                 formatter.write_str("the account takes part in this round with another viewing key")
             }

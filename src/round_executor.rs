@@ -4,32 +4,27 @@ use crate::backend::orchard::keys::FullViewingKey;
 use crate::backend::pasta_curves::pallas;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
-use zns_voting_circuit::{ballot::MAX_BATCH_VOTES, name_vote::NameVoteProvingKey, poll::Round};
+use zns_voting_circuit::{name_vote::NameVoteProvingKey, poll::Round};
 
 use crate::{
     eligibility::owned_voters,
     round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan, UnprovenVote},
-    storage::{BatchStage, BatchVote, RoundStore, StorageError, VotingDb},
+    storage::{BatchStage, BatchVote, RoundStore, StorageError, StoredBatch, VotingDb},
     vote::{Choice, ProvenVotes, SigningRequest, VoteError},
     voting_server::{Refusal, ServerUnreachable, Submission, VotingServer},
 };
 
-/// What an executor is bound to for its whole life: one account in one round.
+/// What an executor is bound to for its whole life: one name in one round.
 #[derive(Clone, Debug)]
 pub struct RoundBinding {
     /// The wallet's own name for the account. Saved state is kept apart by it.
     pub account_id: String,
+    /// The name that votes, without `.zec`.
+    pub voter_name: String,
     pub network: Network,
     /// The round, as the wallet read and authenticated it.
     pub round: Round,
     pub viewing_key: FullViewingKey,
-}
-
-/// What can change while a round runs. Read again before every step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundHostContext {
-    /// Seconds since 1970.
-    pub now_seconds: u64,
 }
 
 /// What the wallet signs for one proven batch. One signature per request, in their order.
@@ -44,10 +39,10 @@ pub(crate) enum StepOutcome {
     Done,
     RoundEnded,
     ServerUnreachable,
-    Failed(VotingError),
+    Failed(StepError),
 }
 
-/// Does one step of a round for one account. [`RoundDriver`](crate::round_driver::RoundDriver)
+/// Does one step of a round for one name. [`RoundDriver`](crate::round_driver::RoundDriver)
 /// decides which.
 pub struct RoundExecutor<S> {
     database: Arc<VotingDb>,
@@ -63,7 +58,7 @@ impl<S: VotingServer> RoundExecutor<S> {
         server: S,
         binding: RoundBinding,
         proving_key: Arc<NameVoteProvingKey>,
-    ) -> Result<Self, VotingError> {
+    ) -> Result<Self, StepError> {
         let executor = Self {
             database,
             server,
@@ -76,35 +71,28 @@ impl<S: VotingServer> RoundExecutor<S> {
         Ok(executor)
     }
 
-    pub fn binding(&self) -> &RoundBinding {
-        &self.binding
-    }
-
-    pub fn server(&self) -> &S {
-        &self.server
-    }
-
     fn store(&self) -> RoundStore<'_> {
         RoundStore {
             db: &self.database,
             round_id: self.round_id,
             account_id: &self.binding.account_id,
+            voter_name: &self.binding.voter_name,
         }
     }
 
     /// What is left to do, from saved state alone.
-    pub fn plan(&self) -> Result<RoundPlan, VotingError> {
+    pub fn plan(&self) -> Result<RoundPlan, StepError> {
         Ok(self.plan_with_unproven_votes()?.0)
     }
 
-    fn plan_with_unproven_votes(&self) -> Result<(RoundPlan, Vec<UnprovenVote>), VotingError> {
+    fn plan_with_unproven_votes(&self) -> Result<(RoundPlan, Vec<UnprovenVote>), StepError> {
         Ok(plan_round(&self.store(), &self.binding.round)?)
     }
 
     /// Saves all the decisions or none, and returns the new plan.
     ///
     /// A decision can change until a vote for its question has been handed to the server.
-    pub fn set_ballot_intents(&self, intents: &[BallotIntent]) -> Result<RoundPlan, VotingError> {
+    pub fn set_ballot_intents(&self, intents: &[BallotIntent]) -> Result<RoundPlan, StepError> {
         let round = &self.binding.round;
         let mut decisions = Vec::new();
         for intent in intents {
@@ -114,15 +102,27 @@ impl<S: VotingServer> RoundExecutor<S> {
             };
             round
                 .check_answer(intent.question_number, option_index)
-                .map_err(|_| VotingError::NoSuchAnswer)?;
+                .map_err(|_| StepError::NoSuchAnswer)?;
             decisions.push((intent.question_number, intent.decision));
         }
         self.store().save_intents(&decisions)?;
         self.plan()
     }
 
+    /// The server's refusal of a vote on any of these questions.
+    pub fn refusal_of(&self, question_numbers: &[u32]) -> Result<Option<Refusal>, StepError> {
+        let batches = self.store().batches()?;
+        let is_refused = |batch: &&StoredBatch| {
+            let mut votes = batch.votes.iter();
+            batch.stage == BatchStage::Refused
+                && votes.any(|vote| question_numbers.contains(&vote.question_number))
+        };
+        let refused = batches.iter().find(is_refused);
+        Ok(refused.map(|batch| batch.refusal.unwrap_or(Refusal::Invalid)))
+    }
+
     /// What the wallet must sign before anything more can be sent.
-    pub fn signing_requests(&self) -> Result<Vec<BatchSigningRequest>, VotingError> {
+    pub fn signing_requests(&self) -> Result<Vec<BatchSigningRequest>, StepError> {
         let store = self.store();
         let mut signing_requests = Vec::new();
         for batch_id in self.plan()?.batches_awaiting_signatures {
@@ -140,10 +140,10 @@ impl<S: VotingServer> RoundExecutor<S> {
         &self,
         batch_id: i64,
         signatures: &[[u8; 64]],
-    ) -> Result<RoundPlan, VotingError> {
+    ) -> Result<RoundPlan, StepError> {
         let store = self.store();
         if !self.plan()?.batches_awaiting_signatures.contains(&batch_id) {
-            return Err(VotingError::NoSuchBatchAwaitingSignatures);
+            return Err(StepError::NoSuchBatchAwaitingSignatures);
         }
         let proven_votes = self.proven_votes(&store, batch_id)?;
         let signed_batch = proven_votes.into_batch(signatures)?;
@@ -155,17 +155,17 @@ impl<S: VotingServer> RoundExecutor<S> {
         &self,
         store: &RoundStore<'_>,
         batch_id: i64,
-    ) -> Result<ProvenVotes, VotingError> {
+    ) -> Result<ProvenVotes, StepError> {
         let bytes = store.proven_votes(batch_id)?.ok_or(StorageError::Corrupt)?;
         Ok(ProvenVotes::from_bytes(&bytes).ok_or(StorageError::Corrupt)?)
     }
 
-    pub(crate) async fn run_step(&self, step: NextStep, host: RoundHostContext) -> StepOutcome {
+    pub(crate) async fn run_step(&self, step: NextStep, now_seconds: u64) -> StepOutcome {
         let outcome = match step {
             NextStep::LoadVoterList => self.load_voter_list().await,
-            NextStep::ProveVotes => self.prove_votes(host),
-            NextStep::SubmitBatch { batch_id } => self.submit_batch(batch_id, host).await,
-            NextStep::ConfirmBatch { batch_id } => self.confirm_batch(batch_id, host).await,
+            NextStep::ProveVotes => self.prove_votes(now_seconds),
+            NextStep::SubmitBatch { batch_id } => self.submit_batch(batch_id, now_seconds).await,
+            NextStep::ConfirmBatch { batch_id } => self.confirm_batch(batch_id, now_seconds).await,
         };
         outcome.unwrap_or_else(|failure| match failure {
             StepFailure::ServerUnreachable => StepOutcome::ServerUnreachable,
@@ -194,57 +194,54 @@ impl<S: VotingServer> RoundExecutor<S> {
         Some(owned_voters(&self.binding.viewing_key, &voter_tree))
     }
 
-    fn has_ended(&self, host: RoundHostContext) -> bool {
-        host.now_seconds >= self.binding.round.setup().end_time
+    fn has_ended(&self, now_seconds: u64) -> bool {
+        now_seconds >= self.binding.round.setup().end_time
     }
 
-    fn prove_votes(&self, host: RoundHostContext) -> Result<StepOutcome, StepFailure> {
-        if self.has_ended(host) {
+    fn prove_votes(&self, now_seconds: u64) -> Result<StepOutcome, StepFailure> {
+        if self.has_ended(now_seconds) {
             return Ok(StepOutcome::RoundEnded);
         }
         let store = self.store();
         let (_, unproven_votes) = self.plan_with_unproven_votes()?;
         let owned_voters = store.owned_voters()?;
-        for unproven_votes in unproven_votes.chunks(MAX_BATCH_VOTES) {
-            let choices: Vec<_> = unproven_votes
-                .iter()
-                .map(|vote| Choice {
-                    name: &vote.name,
-                    question_number: vote.question_number,
-                    option_index: vote.option_index,
-                })
-                .collect();
-            let proven_votes = ProvenVotes::prove(
-                &self.binding.viewing_key,
-                &owned_voters,
-                &self.binding.round,
-                &choices,
-                &self.proving_key,
-                UnwrapErr(SysRng),
-            )
-            .map_err(VotingError::Vote)?;
-            let nullifiers = proven_votes.nullifiers();
-            let batch_votes: Vec<_> = unproven_votes
-                .iter()
-                .zip(nullifiers)
-                .map(|(vote, nullifier)| BatchVote {
-                    name: vote.name.clone(),
-                    question_number: vote.question_number,
-                    option_index: vote.option_index,
-                    nullifier,
-                })
-                .collect();
-            store.save_proven_batch(&proven_votes.to_bytes(), &batch_votes)?;
-        }
+        let choices: Vec<_> = unproven_votes
+            .iter()
+            .map(|vote| Choice {
+                name: &self.binding.voter_name,
+                question_number: vote.question_number,
+                option_index: vote.option_index,
+            })
+            .collect();
+        let proven_votes = ProvenVotes::prove(
+            &self.binding.viewing_key,
+            &owned_voters,
+            &self.binding.round,
+            &choices,
+            &self.proving_key,
+            UnwrapErr(SysRng),
+        )
+        .map_err(StepError::Vote)?;
+        let batch_votes: Vec<_> = choices
+            .iter()
+            .zip(proven_votes.nullifiers())
+            .map(|(choice, nullifier)| BatchVote {
+                name: choice.name.into(),
+                question_number: choice.question_number,
+                option_index: choice.option_index,
+                nullifier,
+            })
+            .collect();
+        store.save_proven_batch(&proven_votes.to_bytes(), &batch_votes)?;
         Ok(StepOutcome::Done)
     }
 
     async fn submit_batch(
         &self,
         batch_id: i64,
-        host: RoundHostContext,
+        now_seconds: u64,
     ) -> Result<StepOutcome, StepFailure> {
-        if self.has_ended(host) {
+        if self.has_ended(now_seconds) {
             return Ok(StepOutcome::RoundEnded);
         }
         let store = self.store();
@@ -267,7 +264,7 @@ impl<S: VotingServer> RoundExecutor<S> {
     async fn confirm_batch(
         &self,
         batch_id: i64,
-        host: RoundHostContext,
+        now_seconds: u64,
     ) -> Result<StepOutcome, StepFailure> {
         let batches = self.store().batches()?;
         let batch = batches.iter().find(|batch| batch.batch_id == batch_id);
@@ -278,19 +275,19 @@ impl<S: VotingServer> RoundExecutor<S> {
                 .save_stage(batch_id, BatchStage::Counted, None)?;
             return Ok(StepOutcome::Done);
         }
-        self.submit_batch(batch_id, host).await
+        self.submit_batch(batch_id, now_seconds).await
     }
 }
 
 impl<S> fmt::Debug for RoundExecutor<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "RoundExecutor({})", self.binding.account_id)
+        formatter.write_str("RoundExecutor")
     }
 }
 
 enum StepFailure {
     ServerUnreachable,
-    Voting(VotingError),
+    Voting(StepError),
 }
 
 impl From<ServerUnreachable> for StepFailure {
@@ -299,7 +296,7 @@ impl From<ServerUnreachable> for StepFailure {
     }
 }
 
-impl<E: Into<VotingError>> From<E> for StepFailure {
+impl<E: Into<StepError>> From<E> for StepFailure {
     fn from(error: E) -> Self {
         Self::Voting(error.into())
     }
@@ -307,7 +304,7 @@ impl<E: Into<VotingError>> From<E> for StepFailure {
 
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum VotingError {
+pub enum StepError {
     Storage(StorageError),
     Vote(VoteError),
     /// The round has no such question, or the question no such option.
@@ -315,19 +312,19 @@ pub enum VotingError {
     NoSuchBatchAwaitingSignatures,
 }
 
-impl From<StorageError> for VotingError {
+impl From<StorageError> for StepError {
     fn from(error: StorageError) -> Self {
         Self::Storage(error)
     }
 }
 
-impl From<VoteError> for VotingError {
+impl From<VoteError> for StepError {
     fn from(error: VoteError) -> Self {
         Self::Vote(error)
     }
 }
 
-impl fmt::Display for VotingError {
+impl fmt::Display for StepError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Storage(error) => error.fmt(formatter),
@@ -340,4 +337,4 @@ impl fmt::Display for VotingError {
     }
 }
 
-impl std::error::Error for VotingError {}
+impl std::error::Error for StepError {}

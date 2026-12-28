@@ -1,10 +1,5 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
-
 use crate::{
-    round_executor::{RoundExecutor, RoundHostContext, StepOutcome, VotingError},
+    round_executor::{RoundExecutor, StepError, StepOutcome},
     round_plan::{NextStep, RoundPlan, VoterListState},
     voting_server::{Refusal, VotingServer},
 };
@@ -15,163 +10,69 @@ use crate::{
 pub enum RoundQuiescence {
     /// Every decided vote has been counted.
     NoWorkLeft,
-    /// None of the wallet's addresses has a name on the voter list.
+    /// The voter list does not have the name at any of the account's addresses.
     NoEligibleNames,
     /// Nothing is sent until these questions have a choice or a skip.
-    NeedsBallot {
-        open_questions: Vec<u32>,
-    },
+    NeedsBallot,
     /// The wallet signs these batches, hands the signatures over, and runs again.
-    NeedsSignatures {
-        batches: Vec<i64>,
-    },
+    NeedsSignatures,
     /// The server's voter list does not give the round's root. Nothing was proven or sent.
     ListDoesNotMatchRound,
     /// The round is over. Nothing more can be sent.
     RoundEnded,
     /// The server refused these batches for good.
-    ChainTerminal {
-        batches: Vec<(i64, Refusal)>,
-    },
+    ChainTerminal,
     /// The server did not answer. Running again later carries on from here.
     ServerUnreachable,
-    Cancelled,
-    /// The run did as many steps as its policy allows and more are left.
-    PassBudgetExhausted,
+    /// The run did as many steps as it may and more are left.
+    TooManySteps,
     /// A step failed. Saved state is as the last finished step left it.
-    Failed(VotingError),
+    Failed(StepError),
 }
 
 #[derive(Debug)]
 pub struct RoundRunReport {
     pub quiescence: RoundQuiescence,
-    /// The last plan the driver read, if it could read one.
-    pub plan: Option<RoundPlan>,
     /// The steps this run finished, in order.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests look"))]
     pub finished_steps: Vec<NextStep>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct RoundDrivePolicy {
-    /// Steps one run may start. A safety net, not a schedule.
-    pub max_dispatches: usize,
-}
+/// Steps one run may start. A safety net, not a schedule.
+pub const MAX_STEPS: usize = 64;
 
-impl Default for RoundDrivePolicy {
-    fn default() -> Self {
-        Self { max_dispatches: 64 }
-    }
-}
-
-/// The wallet's switch to stop a run at the next step boundary.
-#[derive(Clone, Debug, Default)]
-pub struct RunControl {
-    is_cancelled: Arc<AtomicBool>,
-}
-
-impl RunControl {
-    pub fn cancel(&self) {
-        self.is_cancelled.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.is_cancelled.load(Ordering::SeqCst)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoundDriveEvent {
-    StepStarted(NextStep),
-    StepFinished(NextStep),
-}
-
-pub trait RoundDriveReporter: Send + Sync {
-    fn report(&self, event: RoundDriveEvent);
-}
-
-impl<F: Fn(RoundDriveEvent) + Send + Sync> RoundDriveReporter for F {
-    fn report(&self, event: RoundDriveEvent) {
-        self(event)
-    }
-}
-
-/// Asked before every step, because a run can outlast the round.
-pub trait RoundHostSource: Send + Sync {
-    fn host_context(&self) -> RoundHostContext;
-}
-
-impl<F: Fn() -> RoundHostContext + Send + Sync> RoundHostSource for F {
-    fn host_context(&self) -> RoundHostContext {
-        self()
-    }
-}
-
-/// Runs a round until nothing more can be done without the wallet.
-#[derive(Debug)]
-pub struct RoundDriver<'executor, S> {
-    executor: &'executor RoundExecutor<S>,
-    policy: RoundDrivePolicy,
-}
-
-impl<'executor, S: VotingServer> RoundDriver<'executor, S> {
-    pub fn new(executor: &'executor RoundExecutor<S>) -> Self {
-        Self {
-            executor,
-            policy: RoundDrivePolicy::default(),
-        }
-    }
-
-    pub fn with_policy(mut self, policy: RoundDrivePolicy) -> Self {
-        self.policy = policy;
-        self
-    }
-
-    /// Plans from saved state, does the first step, saves, and plans again, until a plan has
-    /// nothing the SDK can do alone. Never fails: every ending is a [`RoundQuiescence`].
-    pub async fn run(
-        &self,
-        host: &dyn RoundHostSource,
-        control: &RunControl,
-        events: &dyn RoundDriveReporter,
-    ) -> RoundRunReport {
-        let mut report = RoundRunReport {
-            quiescence: RoundQuiescence::Cancelled,
-            plan: None,
-            finished_steps: Vec::new(),
+/// Plans from saved state, does the first step, saves, and plans again, until a plan has nothing
+/// the SDK can do alone. Never fails: every ending is a [`RoundQuiescence`].
+///
+/// `now_seconds` is asked before every step, because a run can outlast the round.
+pub async fn run_round<S: VotingServer>(
+    executor: &RoundExecutor<S>,
+    max_steps: usize,
+    now_seconds: &(dyn Fn() -> u64 + Send + Sync),
+) -> RoundRunReport {
+    let mut finished_steps = Vec::new();
+    let quiescence = loop {
+        let plan = match executor.plan() {
+            Ok(plan) => plan,
+            Err(error) => break RoundQuiescence::Failed(error),
         };
-        let mut dispatch_count = 0;
-        report.quiescence = loop {
-            if control.is_cancelled() {
-                break RoundQuiescence::Cancelled;
-            }
-            let plan = match self.executor.plan() {
-                Ok(plan) => plan,
-                Err(error) => break RoundQuiescence::Failed(error),
-            };
-            let next_step = plan.next_steps.first().copied();
-            let quiescence = quiescence_of(&plan);
-            report.plan = Some(plan);
-            let Some(step) = next_step else {
-                break quiescence;
-            };
-            if dispatch_count == self.policy.max_dispatches {
-                break RoundQuiescence::PassBudgetExhausted;
-            }
-            dispatch_count += 1;
-            events.report(RoundDriveEvent::StepStarted(step));
-            match self.executor.run_step(step, host.host_context()).await {
-                StepOutcome::Done => {}
-                StepOutcome::RoundEnded => break RoundQuiescence::RoundEnded,
-                StepOutcome::ServerUnreachable => break RoundQuiescence::ServerUnreachable,
-                StepOutcome::Failed(error) => break RoundQuiescence::Failed(error),
-            }
-            report.finished_steps.push(step);
-            events.report(RoundDriveEvent::StepFinished(step));
+        let Some(step) = plan.next_steps.first().copied() else {
+            break quiescence_of(&plan);
         };
-        if let Ok(plan) = self.executor.plan() {
-            report.plan = Some(plan);
+        if finished_steps.len() == max_steps {
+            break RoundQuiescence::TooManySteps;
         }
-        report
+        match executor.run_step(step, now_seconds()).await {
+            StepOutcome::Done => {}
+            StepOutcome::RoundEnded => break RoundQuiescence::RoundEnded,
+            StepOutcome::ServerUnreachable => break RoundQuiescence::ServerUnreachable,
+            StepOutcome::Failed(error) => break RoundQuiescence::Failed(error),
+        }
+        finished_steps.push(step);
+    };
+    RoundRunReport {
+        quiescence,
+        finished_steps,
     }
 }
 
@@ -180,7 +81,7 @@ fn quiescence_of(plan: &RoundPlan) -> RoundQuiescence {
     if plan.voter_list == VoterListState::DoesNotMatchRound {
         return RoundQuiescence::ListDoesNotMatchRound;
     }
-    if plan.owned_names.is_empty() {
+    if !plan.is_eligible {
         return RoundQuiescence::NoEligibleNames;
     }
     if !plan.refused_batches.is_empty() {
@@ -188,19 +89,13 @@ fn quiescence_of(plan: &RoundPlan) -> RoundQuiescence {
         if plan.refused_batches.iter().all(round_ended) {
             return RoundQuiescence::RoundEnded;
         }
-        return RoundQuiescence::ChainTerminal {
-            batches: plan.refused_batches.clone(),
-        };
+        return RoundQuiescence::ChainTerminal;
     }
     if !plan.batches_awaiting_signatures.is_empty() {
-        return RoundQuiescence::NeedsSignatures {
-            batches: plan.batches_awaiting_signatures.clone(),
-        };
+        return RoundQuiescence::NeedsSignatures;
     }
     if !plan.open_questions.is_empty() {
-        return RoundQuiescence::NeedsBallot {
-            open_questions: plan.open_questions.clone(),
-        };
+        return RoundQuiescence::NeedsBallot;
     }
     RoundQuiescence::NoWorkLeft
 }

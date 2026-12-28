@@ -17,6 +17,7 @@ members = ["circuit", "voter-list"]
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 zcash_voting = { version = "=5.5.2-rc.9", default-features = false, optional = true }
+zcash_address = { version = "0.15", default-features = false, optional = true }
 zns-voter-list = { path = "voter-list", default-features = false }
 zns-voting-circuit = { path = "circuit", default-features = false }
 
@@ -28,15 +29,16 @@ lrz = ["zns-voting-circuit/lrz", "zns-voter-list/lrz", "zcash_voting?/lrz"]
 # Voting with ZEC as well as names: Valar's zcash_voting, as `zns_voting::zcash_voting`.
 coinholder = ["dep:zcash_voting"]
 # A voting server that runs in memory, for tests and examples.
-stand-in-server = []
+stand-in-server = ["dep:zcash_address"]
 
 [dev-dependencies]
 zns-voting = { path = ".", default-features = false, features = ["stand-in-server"] }
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread"] }
 zcash_address = { version = "0.15", default-features = false }
 
 [[example]]
-name = "run_a_poll"
+name = "vote"
 required-features = ["stand-in-server"]
 
 [lints.rust]

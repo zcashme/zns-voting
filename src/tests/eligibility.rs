@@ -1,7 +1,5 @@
-mod support;
-
-use support::*;
-use zns_voting::eligibility::owned_voters;
+use super::support::*;
+use crate::eligibility::owned_voters;
 
 fn owned_names(wallet: &Wallet) -> Vec<String> {
     let voter_tree = example_voter_tree();
@@ -51,7 +49,7 @@ fn a_name_at_any_of_the_wallets_addresses_is_found() {
 #[test]
 #[ignore = "builds a list of a million names, which takes a minute"]
 fn finding_names_among_a_million_is_fast_enough() {
-    use zns_voting::voter_list::{Network, RegistrySnapshot, VoterTree, MAX_VOTERS};
+    use crate::voter_list::{Network, RegistrySnapshot, VoterTree, MAX_VOTERS};
     let others = orchard_unified_address(&bob().address(0));
     let registrations = (0..MAX_VOTERS - 1).map(|index| (format!("n{index}"), others.clone()));
     let alices = [(

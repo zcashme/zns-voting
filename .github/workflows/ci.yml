@@ -92,4 +92,4 @@ jobs:
         with:
           key: ${{ matrix.backend.name }}
       - run: cargo test --locked --workspace ${{ matrix.backend.flags }}
-      - run: cargo run --locked --example run_a_poll ${{ matrix.backend.example }}
+      - run: cargo run --locked --example vote ${{ matrix.backend.example }}

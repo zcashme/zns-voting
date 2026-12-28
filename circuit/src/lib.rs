@@ -1,3 +1,4 @@
+pub mod answers;
 pub mod backend;
 pub mod ballot;
 pub mod hashes;

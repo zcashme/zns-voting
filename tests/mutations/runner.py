@@ -44,7 +44,7 @@ def run(crate, changes, stages, stages_for=None, timeout=1800):
                 sys.exit(f"does not compile:\n{output[-3000:]}")
             if result.returncode == 0:
                 return []
-            return sorted(set(re.findall(r"^    (\w+)$", output, re.M))) or ["a_test_failed"]
+            return sorted(set(re.findall(r"^    ([\w:]+)$", output, re.M))) or ["a_test_failed"]
 
         every_stage = stages + [stage for own in (stages_for or {}).values() for stage in own]
         for command in every_stage:
