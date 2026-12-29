@@ -2,9 +2,9 @@ mod support;
 
 use support::*;
 use zns_voter_list::backend::pasta_curves::pallas;
-use zns_voter_list::{Network, RegistrySnapshot, TooManyVoters, VoterTree, MAX_VOTERS};
+use zns_voter_list::{Network, VoterListError, VoterTree, MAX_VOTERS};
 use zns_voting_circuit::{
-    hashes::{name_to_field, voter_entry_hash, voter_tree_parent},
+    hashes::{voter_entry_hash, voter_tree_parent},
     name_vote::{NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VOTER_TREE_DEPTH},
 };
 
@@ -38,87 +38,69 @@ fn root_by_definition(entries: &[pallas::Base]) -> pallas::Base {
     subtree(entries, 0, VOTER_TREE_DEPTH)
 }
 
-fn many_names(count: usize) -> Vec<(String, u8)> {
-    (0..count)
-        .map(|index| (format!("name{index}"), (index % 5) as u8 + 1))
-        .collect()
+fn many_owners(count: usize) -> Vec<u8> {
+    (0..count).map(|index| (index % 5) as u8 + 1).collect()
 }
 
-fn tree_of(names_and_owners: &[(String, u8)]) -> VoterTree {
-    let borrowed: Vec<_> = names_and_owners
-        .iter()
-        .map(|(name, owner)| (name.as_str(), *owner))
-        .collect();
-    voter_tree(&borrowed)
+fn entries(tree: &VoterTree) -> Vec<pallas::Base> {
+    (0..)
+        .zip(tree.addresses())
+        .map(|(entry_number, address)| voter_entry_hash(entry_number, address))
+        .collect()
 }
 
 #[test]
 fn the_root_is_the_one_the_definition_gives() {
     for count in [0, 1, 2, 3, 4, 5, 8, 17, 100] {
-        let tree = tree_of(&many_names(count));
-        let entries: Vec<_> = tree
-            .voters()
-            .iter()
-            .map(|voter| voter_entry_hash(name_to_field(voter.name()), voter.address()))
-            .collect();
+        let tree = voter_tree(&many_owners(count));
+        let entries = entries(&tree);
+        assert_eq!(entries.len(), count);
         assert_eq!(tree.root(), root_by_definition(&entries), "{count} voters");
     }
 }
 
 #[test]
-fn an_entry_is_the_circuits_hash_of_the_name_and_address() {
-    let tree = voter_tree(&[("alice", 1)]);
-    assert_eq!(
-        tree.voters()[0].entry_hash(),
-        voter_entry_hash(name_to_field("alice"), &orchard_address(1))
-    );
-}
-
-#[test]
 fn every_path_leads_to_the_root() {
     for count in [1, 2, 3, 7, 443] {
-        let tree = tree_of(&many_names(count));
-        for (position, voter) in tree.voters().iter().enumerate() {
-            let path = tree.path(voter.name()).unwrap();
+        let tree = voter_tree(&many_owners(count));
+        for (entry_number, entry) in (0..).zip(entries(&tree)) {
+            let path = tree.path(entry_number).unwrap();
+            assert_eq!(path.position(), entry_number);
             assert_eq!(
-                path.root(voter.entry_hash()),
+                path.root(entry),
                 tree.root(),
-                "{count} voters, position {position}"
+                "{count} voters, entry {entry_number}"
             );
         }
     }
 }
 
 #[test]
-fn a_path_belongs_to_one_voter_only() {
-    let tree = voter_tree(&[("alice", 1), ("bob", 2), ("carol", 3)]);
-    let alices_path = tree.path("alice").unwrap();
-    assert_ne!(alices_path.root(tree.voters()[1].entry_hash()), tree.root());
-    assert_ne!(
-        tree.path("bob")
-            .unwrap()
-            .root(tree.voters()[0].entry_hash()),
-        tree.root()
-    );
+fn a_path_belongs_to_one_entry_only() {
+    // Entries 0 and 1 have the same address.
+    let tree = voter_tree(&[1, 1, 2]);
+    let entries = entries(&tree);
+    for (entry_number, _) in (0..).zip(&entries) {
+        let path = tree.path(entry_number).unwrap();
+        for (another, entry) in (0..).zip(&entries) {
+            assert_eq!(path.root(*entry) == tree.root(), another == entry_number);
+        }
+    }
 }
 
 #[test]
-fn names_that_cannot_vote_have_no_path() {
-    let mut registrations = registrations(&[("alice", 1)]);
-    registrations.push(("sapling".into(), sapling_only_address()));
-    let snapshot = RegistrySnapshot::new(Network::Main, registrations).unwrap();
-    let tree = VoterTree::new(&snapshot).unwrap();
-    assert!(tree.path("alice").is_some());
-    assert!(tree.path("sapling").is_none());
-    assert!(tree.path("mallory").is_none());
-    assert!(tree.path("alic").is_none());
-    assert!(tree.path("alicex").is_none());
-    assert!(tree.path("").is_none());
+fn a_number_that_is_not_on_the_list_has_no_path() {
+    let tree = voter_tree(&[1, 2, 3]);
+    assert!(tree.path(2).is_some());
+    for entry_number in [3, 4, MAX_VOTERS as u32, u32::MAX] {
+        assert!(tree.path(entry_number).is_none(), "{entry_number}");
+    }
+    assert!(voter_tree(&[]).path(0).is_none());
 }
 
 #[test]
 fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
-    let tree = voter_tree(&[("alice", 1), ("bob", 2), ("carol", 3), ("dave", 2)]);
+    let tree = voter_tree(&[1, 2, 3, 2]);
     let poll_id = pallas::Base::from(9);
     let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
     let randomizer =
@@ -128,8 +110,7 @@ fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
     let witness = NameVoteWitness::new(
         viewing_key(3),
         orchard_address(3),
-        name_to_field("carol"),
-        tree.path("carol").unwrap(),
+        tree.path(2).unwrap(),
         randomizer,
     )
     .unwrap();
@@ -142,29 +123,26 @@ fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
         .unwrap();
 }
 
-fn snapshot_of_one_owner(voter_count: usize) -> RegistrySnapshot {
-    let address = address_of(1);
-    let registrations = (0..voter_count).map(|index| (format!("n{index}"), address.clone()));
-    RegistrySnapshot::new(Network::Main, registrations).unwrap()
+fn list_of_one_owner(voter_count: usize) -> Result<VoterTree, VoterListError> {
+    VoterTree::new(Network::Main, vec![address_of(1); voter_count])
 }
 
 #[test]
 fn one_voter_more_than_a_full_tree_is_refused() {
-    let too_many = snapshot_of_one_owner(MAX_VOTERS + 1);
-    assert_eq!(VoterTree::new(&too_many).unwrap_err(), TooManyVoters);
+    assert!(matches!(
+        list_of_one_owner(MAX_VOTERS + 1).unwrap_err(),
+        VoterListError::TooManyVoters
+    ));
 }
 
 #[test]
 #[ignore = "hashes a million voters, which takes a minute"]
 fn a_full_tree_works() {
-    let tree = VoterTree::new(&snapshot_of_one_owner(MAX_VOTERS)).unwrap();
-    for position in [0, 1, MAX_VOTERS / 2, MAX_VOTERS - 1] {
-        let voter = &tree.voters()[position];
-        let path = tree.path(voter.name()).unwrap();
-        assert_eq!(
-            path.root(voter.entry_hash()),
-            tree.root(),
-            "position {position}"
-        );
+    let tree = list_of_one_owner(MAX_VOTERS).unwrap();
+    let last = MAX_VOTERS as u32 - 1;
+    for entry_number in [0, 1, last / 2, last] {
+        let path = tree.path(entry_number).unwrap();
+        let entry = voter_entry_hash(entry_number, &orchard_address(1));
+        assert_eq!(path.root(entry), tree.root(), "entry {entry_number}");
     }
 }

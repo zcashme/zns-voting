@@ -11,16 +11,15 @@ use rand::CryptoRng;
 use crate::eligibility::OwnedVoter;
 use zns_voting_circuit::{
     ballot::{message_to_sign, Ballot, BallotBatch, Vote, VoteFields, MAX_BATCH_VOTES},
-    hashes::name_to_field,
     name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteWitness, RandomizedKey, PROOF_SIZE},
     poll::{AnswerError, Round},
 };
 
-/// One of the wallet's names answering one question.
+/// One of the wallet's entries answering one question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Choice<'name> {
-    /// The name without `.zec`.
-    pub name: &'name str,
+pub struct Choice {
+    /// The entry's place in the voter list, counted from 0.
+    pub entry_number: u32,
     /// Question number 1 is the round's first.
     pub question_number: u32,
     /// Option 0 is the question's first.
@@ -30,7 +29,7 @@ pub struct Choice<'name> {
 /// What the wallet signs for one vote, outside this crate.
 ///
 /// The signing key is the wallet's spend authorizing key randomized by `randomizer`. Whoever
-/// sees `randomizer` can tell which name voted.
+/// sees `randomizer` can tell which entry voted.
 #[derive(Clone)]
 pub struct SigningRequest {
     pub message: [u8; 32],
@@ -60,7 +59,7 @@ impl ProvenVotes {
         viewing_key: &FullViewingKey,
         owned_voters: &[OwnedVoter],
         round: &Round,
-        choices: &[Choice<'_>],
+        choices: &[Choice],
         proving_key: &NameVoteProvingKey,
         mut rng: impl CryptoRng,
     ) -> Result<Self, VoteError> {
@@ -76,8 +75,9 @@ impl ProvenVotes {
             return Err(VoteError::TooManyChoices);
         }
         for (index, choice) in choices.iter().enumerate() {
-            let is_same_vote = |earlier: &Choice<'_>| {
-                earlier.name == choice.name && earlier.question_number == choice.question_number
+            let is_same_vote = |earlier: &Choice| {
+                earlier.entry_number == choice.entry_number
+                    && earlier.question_number == choice.question_number
             };
             if choices[..index].iter().any(is_same_vote) {
                 return Err(VoteError::RepeatedVote);
@@ -89,17 +89,17 @@ impl ProvenVotes {
 
         let mut votes = Vec::new();
         for choice in choices {
-            let voter = owned_voters.iter().find(|voter| voter.name == choice.name);
-            let voter = voter.ok_or(VoteError::NameNotOwned)?;
+            let is_chosen = |voter: &&OwnedVoter| voter.entry_number() == choice.entry_number;
+            let voter = owned_voters.iter().find(is_chosen);
+            let voter = voter.ok_or(VoteError::EntryNotOwned)?;
             let randomizer = pallas::Scalar::random(&mut rng);
             let witness = NameVoteWitness::new(
                 viewing_key.clone(),
                 voter.address,
-                name_to_field(choice.name),
                 voter.path.clone(),
                 randomizer,
             )
-            .map_err(|_| VoteError::NameNotOwned)?;
+            .map_err(|_| VoteError::EntryNotOwned)?;
             let poll_id = round
                 .poll_id(choice.question_number)
                 .map_err(answer_error)?;
@@ -251,7 +251,7 @@ pub enum VoteError {
     RepeatedVote,
     NoSuchQuestion,
     NoSuchOption,
-    NameNotOwned,
+    EntryNotOwned,
     ProvingFailed,
     NotASingleVote,
     WrongNumberOfSignatures,
@@ -264,10 +264,10 @@ impl fmt::Display for VoteError {
             Self::ListDoesNotMatchRound => "the round was made for another voter list",
             Self::NoChoices => "there is nothing to vote on",
             Self::TooManyChoices => "too many votes to send together",
-            Self::RepeatedVote => "one name answers one question twice",
+            Self::RepeatedVote => "one entry answers one question twice",
             Self::NoSuchQuestion => "the round has no question with that number",
             Self::NoSuchOption => "the question has no option with that number",
-            Self::NameNotOwned => "the name is not one of this wallet's listed names",
+            Self::EntryNotOwned => "the entry is not one of this wallet's",
             Self::ProvingFailed => "the proof could not be made",
             Self::NotASingleVote => "a ballot holds exactly one vote",
             Self::WrongNumberOfSignatures => "every vote needs one signature",

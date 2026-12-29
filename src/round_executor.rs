@@ -3,12 +3,12 @@ use std::{fmt, sync::Arc};
 use crate::backend::orchard::keys::FullViewingKey;
 use crate::backend::pasta_curves::pallas;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
-use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
+use zns_voter_list::{Network, VoterTree};
 use zns_voting_circuit::{ballot::MAX_BATCH_VOTES, name_vote::NameVoteProvingKey, poll::Round};
 
 use crate::{
-    eligibility::owned_voters,
-    round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan, UnprovenVote},
+    eligibility::{owned_voters, OwnedVoter},
+    round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan},
     storage::{BatchStage, BatchVote, RoundStore, StorageError, VotingDb},
     vote::{Choice, ProvenVotes, SigningRequest, VoteError},
     voting_server::{Refusal, ServerUnreachable, Submission, VotingServer},
@@ -97,7 +97,7 @@ impl<S: VotingServer> RoundExecutor<S> {
         Ok(self.plan_with_unproven_votes()?.0)
     }
 
-    fn plan_with_unproven_votes(&self) -> Result<(RoundPlan, Vec<UnprovenVote>), VotingError> {
+    fn plan_with_unproven_votes(&self) -> Result<(RoundPlan, Vec<Choice>), VotingError> {
         Ok(plan_round(&self.store(), &self.binding.round)?)
     }
 
@@ -174,20 +174,16 @@ impl<S: VotingServer> RoundExecutor<S> {
     }
 
     async fn load_voter_list(&self) -> Result<StepOutcome, StepFailure> {
-        let registrations = self.server.voter_list(self.round_id).await?;
-        let owned_voters = self.owned_voters_on(registrations);
+        let unified_addresses = self.server.voter_list(self.round_id).await?;
+        let owned_voters = self.owned_voters_on(&unified_addresses);
         self.store()
             .save_voter_list_outcome(owned_voters.as_deref())?;
         Ok(StepOutcome::Done)
     }
 
-    /// The wallet's names, or nothing if the list is not the one the round was made for.
-    fn owned_voters_on(
-        &self,
-        registrations: Vec<(String, String)>,
-    ) -> Option<Vec<crate::eligibility::OwnedVoter>> {
-        let snapshot = RegistrySnapshot::new(self.binding.network, registrations).ok()?;
-        let voter_tree = VoterTree::new(&snapshot).ok()?;
+    /// The wallet's entries, or nothing if the list is not the one the round was made for.
+    fn owned_voters_on(&self, unified_addresses: &[String]) -> Option<Vec<OwnedVoter>> {
+        let voter_tree = VoterTree::new(self.binding.network, unified_addresses).ok()?;
         if voter_tree.root() != self.binding.round.setup().voter_list_root {
             return None;
         }
@@ -205,32 +201,24 @@ impl<S: VotingServer> RoundExecutor<S> {
         let store = self.store();
         let (_, unproven_votes) = self.plan_with_unproven_votes()?;
         let owned_voters = store.owned_voters()?;
-        for unproven_votes in unproven_votes.chunks(MAX_BATCH_VOTES) {
-            let choices: Vec<_> = unproven_votes
-                .iter()
-                .map(|vote| Choice {
-                    name: &vote.name,
-                    question_number: vote.question_number,
-                    option_index: vote.option_index,
-                })
-                .collect();
+        for choices in unproven_votes.chunks(MAX_BATCH_VOTES) {
             let proven_votes = ProvenVotes::prove(
                 &self.binding.viewing_key,
                 &owned_voters,
                 &self.binding.round,
-                &choices,
+                choices,
                 &self.proving_key,
                 UnwrapErr(SysRng),
             )
             .map_err(VotingError::Vote)?;
             let nullifiers = proven_votes.nullifiers();
-            let batch_votes: Vec<_> = unproven_votes
+            let batch_votes: Vec<_> = choices
                 .iter()
                 .zip(nullifiers)
-                .map(|(vote, nullifier)| BatchVote {
-                    name: vote.name.clone(),
-                    question_number: vote.question_number,
-                    option_index: vote.option_index,
+                .map(|(choice, nullifier)| BatchVote {
+                    entry_number: choice.entry_number,
+                    question_number: choice.question_number,
+                    option_index: choice.option_index,
                     nullifier,
                 })
                 .collect();

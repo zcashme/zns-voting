@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use zns_voting_circuit::poll::Round;
 
 use crate::{
+    backend::orchard::Address,
+    eligibility::OwnedVoter,
     storage::{BatchStage, RoundStore, StorageError, StoredBatch, VoterListStatus},
+    vote::Choice,
     voting_server::Refusal,
 };
 
@@ -16,7 +19,7 @@ pub enum Decision {
     Skipped,
 }
 
-/// Every one of the wallet's listed names votes this way on the question.
+/// Every one of the wallet's listed entries votes this way on the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BallotIntent {
     /// Question number 1 is the round's first.
@@ -26,9 +29,9 @@ pub struct BallotIntent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NextStep {
-    /// Fetch the voter list, check it against the round, find the wallet's names.
+    /// Fetch the voter list, check it against the round, find the wallet's entries.
     LoadVoterList,
-    /// Prove a vote for every name and decided question that has none yet.
+    /// Prove a vote for every entry and decided question that has none yet.
     ProveVotes,
     /// Hand a signed batch to the server.
     SubmitBatch { batch_id: i64 },
@@ -43,14 +46,22 @@ pub enum VoterListState {
     DoesNotMatchRound,
 }
 
+/// One of the wallet's entries on the voter list. The list says nothing about it but this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnedEntry {
+    /// The entry's place in the list, counted from 0.
+    pub entry_number: u32,
+    pub address: Address,
+}
+
 /// What is left to do in a round, worked out from saved state alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundPlan {
     /// What the SDK can do now without the wallet, first things first.
     pub next_steps: Vec<NextStep>,
     pub voter_list: VoterListState,
-    /// The wallet's names on the voter list.
-    pub owned_names: Vec<String>,
+    /// The wallet's entries on the voter list, in the list's order.
+    pub owned_entries: Vec<OwnedEntry>,
     /// Questions with neither a choice nor a skip. Nothing is sent while any is open.
     pub open_questions: Vec<u32>,
     /// Proven batches the wallet has not signed yet.
@@ -63,18 +74,11 @@ pub struct RoundPlan {
     pub owed_votes: usize,
 }
 
-/// A decided vote that no batch holds yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct UnprovenVote {
-    pub(crate) name: String,
-    pub(crate) question_number: u32,
-    pub(crate) option_index: u32,
-}
-
+/// The plan, and the decided votes that no batch holds yet.
 pub(crate) fn plan_round(
     store: &RoundStore<'_>,
     round: &Round,
-) -> Result<(RoundPlan, Vec<UnprovenVote>), StorageError> {
+) -> Result<(RoundPlan, Vec<Choice>), StorageError> {
     let voter_list = match store.voter_list_status()? {
         VoterListStatus::NotLoaded => VoterListState::NotLoaded,
         VoterListStatus::Loaded => VoterListState::Loaded,
@@ -88,7 +92,7 @@ pub(crate) fn plan_round(
     let mut plan = RoundPlan {
         next_steps: Vec::new(),
         voter_list,
-        owned_names: Vec::new(),
+        owned_entries: Vec::new(),
         open_questions,
         batches_awaiting_signatures: Vec::new(),
         refused_batches: Vec::new(),
@@ -100,9 +104,9 @@ pub(crate) fn plan_round(
         VoterListState::DoesNotMatchRound => {}
         VoterListState::Loaded => {
             let owned_voters = store.owned_voters()?;
-            plan.owned_names = owned_voters.into_iter().map(|voter| voter.name).collect();
+            plan.owned_entries = owned_voters.iter().map(owned_entry).collect();
             let batches = store.batches()?;
-            let unproven_votes = unproven_votes(&plan.owned_names, &intents, &batches);
+            let unproven_votes = unproven_votes(&plan.owned_entries, &intents, &batches);
             add_batch_work(&mut plan, &batches);
             plan.owed_votes += unproven_votes.len();
             if !unproven_votes.is_empty() && plan.open_questions.is_empty() {
@@ -112,6 +116,13 @@ pub(crate) fn plan_round(
         }
     }
     Ok((plan, Vec::new()))
+}
+
+fn owned_entry(voter: &OwnedVoter) -> OwnedEntry {
+    OwnedEntry {
+        entry_number: voter.entry_number(),
+        address: voter.address,
+    }
 }
 
 fn add_batch_work(plan: &mut RoundPlan, batches: &[StoredBatch]) {
@@ -146,23 +157,25 @@ fn add_batch_work(plan: &mut RoundPlan, batches: &[StoredBatch]) {
 }
 
 fn unproven_votes(
-    owned_names: &[String],
+    owned_entries: &[OwnedEntry],
     intents: &BTreeMap<u32, Decision>,
     batches: &[StoredBatch],
-) -> Vec<UnprovenVote> {
+) -> Vec<Choice> {
     let mut unproven_votes = Vec::new();
     for (question_number, decision) in intents {
         let Decision::Choice(option_index) = decision else {
             continue;
         };
-        for name in owned_names {
+        for OwnedEntry { entry_number, .. } in owned_entries {
             let holds_this_vote = |batch: &StoredBatch| {
                 let mut votes = batch.votes.iter();
-                votes.any(|vote| vote.name == *name && vote.question_number == *question_number)
+                votes.any(|vote| {
+                    vote.entry_number == *entry_number && vote.question_number == *question_number
+                })
             };
             if !batches.iter().any(holds_this_vote) {
-                unproven_votes.push(UnprovenVote {
-                    name: name.clone(),
+                unproven_votes.push(Choice {
+                    entry_number: *entry_number,
                     question_number: *question_number,
                     option_index: *option_index,
                 });

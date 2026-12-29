@@ -8,7 +8,7 @@ use zns_voter_list::backend::orchard::{
     keys::{FullViewingKey, Scope, SpendingKey},
     Address,
 };
-use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
+use zns_voter_list::{Network, VoterTree};
 
 pub fn viewing_key(owner: u8) -> FullViewingKey {
     (&SpendingKey::from_bytes([owner; 32]).unwrap()).into()
@@ -39,10 +39,6 @@ pub fn sapling_only_address() -> String {
     unified_address(Network::Main, vec![Receiver::Sapling([7; 43])])
 }
 
-pub fn transparent_address() -> String {
-    ZcashAddress::from_transparent_p2pkh(Network::Main, [7; 20]).encode()
-}
-
 /// One address of each kind that existed before unified addresses.
 pub fn older_addresses() -> [(&'static str, String); 5] {
     [
@@ -64,21 +60,7 @@ pub fn older_addresses() -> [(&'static str, String); 5] {
     .map(|(kind, address)| (kind, address.encode()))
 }
 
-pub fn registrations(names_and_owners: &[(&str, u8)]) -> Vec<(String, String)> {
-    names_and_owners
-        .iter()
-        .map(|(name, owner)| (name.to_string(), address_of(*owner)))
-        .collect()
-}
-
-pub fn snapshot(names_and_owners: &[(&str, u8)]) -> RegistrySnapshot {
-    RegistrySnapshot::new(Network::Main, registrations(names_and_owners)).unwrap()
-}
-
-pub fn voter_tree(names_and_owners: &[(&str, u8)]) -> VoterTree {
-    VoterTree::new(&snapshot(names_and_owners)).unwrap()
-}
-
-pub fn names(snapshot: &RegistrySnapshot) -> Vec<&str> {
-    snapshot.voters().iter().map(|voter| voter.name()).collect()
+/// A list of these owners' addresses, in this order.
+pub fn voter_tree(owners: &[u8]) -> VoterTree {
+    VoterTree::new(Network::Main, owners.iter().copied().map(address_of)).unwrap()
 }

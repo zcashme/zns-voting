@@ -9,11 +9,10 @@ CREATE TABLE IF NOT EXISTS round_account (
 CREATE TABLE IF NOT EXISTS owned_voter (
     round_id    BLOB NOT NULL,
     account_id  TEXT NOT NULL,
-    name        TEXT NOT NULL,
-    address     BLOB NOT NULL,
     position    INTEGER NOT NULL,
+    address     BLOB NOT NULL,
     siblings    BLOB NOT NULL,
-    PRIMARY KEY (round_id, account_id, name)
+    PRIMARY KEY (round_id, account_id, position)
 );
 CREATE TABLE IF NOT EXISTS ballot_intent (
     round_id        BLOB NOT NULL,
@@ -34,7 +33,7 @@ CREATE TABLE IF NOT EXISTS vote_batch (
 CREATE TABLE IF NOT EXISTS batch_vote (
     batch_id        INTEGER NOT NULL REFERENCES vote_batch (batch_id) ON DELETE CASCADE,
     place           INTEGER NOT NULL,
-    name            TEXT NOT NULL,
+    entry_number    INTEGER NOT NULL,
     question_number INTEGER NOT NULL,
     option_index    INTEGER NOT NULL,
     nullifier       BLOB NOT NULL,

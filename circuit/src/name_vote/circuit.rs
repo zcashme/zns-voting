@@ -32,7 +32,7 @@ pub struct NameVoteCircuit {
     pub randomizer: Value<pallas::Scalar>,
     pub diversified_base: Value<pallas::Affine>,
     pub transmission_key: Value<pallas::Affine>,
-    pub name: Value<pallas::Base>,
+    pub entry_number: Value<pallas::Base>,
     pub is_right_child: [Value<bool>; VOTER_TREE_DEPTH],
     pub siblings: [Value<pallas::Base>; VOTER_TREE_DEPTH],
 }
@@ -52,7 +52,7 @@ impl From<&NameVoteWitness> for NameVoteCircuit {
             transmission_key: Value::known(
                 transmission_point(&transmission_key(&witness.address)).to_affine(),
             ),
-            name: Value::known(witness.name),
+            entry_number: Value::known(witness.entry_number()),
             is_right_child: witness.path.is_right_child().map(Value::known),
             siblings: witness.path.siblings().map(Value::known),
         }

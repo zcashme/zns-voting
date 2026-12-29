@@ -19,16 +19,16 @@ def never(condition):
 CHANGES = {
     "change addresses are not looked at": [(ELIGIBILITY, "[Scope::External, Scope::Internal]", "[Scope::External, Scope::External]")],
     "only change addresses are looked at": [(ELIGIBILITY, "[Scope::External, Scope::Internal]", "[Scope::Internal, Scope::Internal]")],
-    "every listed name is the wallet's": [(ELIGIBILITY, "key.address(address.diversifier()) == *address", "key.address(address.diversifier()) == key.address(address.diversifier())")],
-    "a name must be at both kinds of address": [(ELIGIBILITY, "        .any(|key|", "        .all(|key|")],
+    "every listed entry is the wallet's": [(ELIGIBILITY, "key.address(address.diversifier()) == *address", "key.address(address.diversifier()) == key.address(address.diversifier())")],
+    "an entry must be at both kinds of address": [(ELIGIBILITY, "        .any(|key|", "        .all(|key|")],
     "only the first part of the list is searched": [(ELIGIBILITY, "            .chunks(share)\n", "            .chunks(share)\n            .take(1)\n")],
     "the list is not compared with the round": [(VOTE, "voter.voter_list_root() != round_root", "false")],
     "voting on nothing is allowed": never("choices.is_empty()"),
     "51 votes can be sent together": [(VOTE, "choices.len() > MAX_BATCH_VOTES", "choices.len() > MAX_BATCH_VOTES + 1")],
     "50 votes cannot be sent together": [(VOTE, "choices.len() > MAX_BATCH_VOTES", "choices.len() >= MAX_BATCH_VOTES")],
-    "one name can answer one question twice": never("choices[..index].iter().any(is_same_vote)"),
-    "one name can answer only one question": [(VOTE, "earlier.name == choice.name && earlier.question_number == choice.question_number", "earlier.name == choice.name")],
-    "two names cannot answer one question": [(VOTE, "earlier.name == choice.name && earlier.question_number == choice.question_number", "earlier.question_number == choice.question_number")],
+    "one entry can answer one question twice": never("choices[..index].iter().any(is_same_vote)"),
+    "one entry can answer only one question": [(VOTE, "earlier.entry_number == choice.entry_number\n                    && earlier.question_number == choice.question_number", "earlier.entry_number == choice.entry_number")],
+    "two entries cannot answer one question": [(VOTE, "earlier.entry_number == choice.entry_number\n                    && earlier.question_number == choice.question_number", "earlier.question_number == choice.question_number")],
     "the answer is not checked before proving": [(VOTE, """            round
                 .check_answer(choice.question_number, choice.option_index)
                 .map_err(answer_error)?;

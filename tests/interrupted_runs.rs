@@ -174,10 +174,10 @@ fn a_finished_round_stays_finished_after_a_restart() {
 #[test]
 fn a_voter_list_that_did_not_match_is_remembered() {
     let round = example_round(&example_voter_tree());
-    let mut with_a_name_added = example_registrations();
-    with_a_name_added.push(("mallory", Wallet::new(9).address(0)));
+    let mut with_an_entry_added = example_addresses();
+    with_an_entry_added.push(Wallet::new(9).address(0));
     let app = App {
-        poll: Poll::with_voter_list(round, &with_a_name_added),
+        poll: Poll::with_voter_list(round, &with_an_entry_added),
         file: DatabaseFile::new(),
     };
     app.started()

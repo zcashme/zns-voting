@@ -3,10 +3,10 @@ import Orchard.Poseidon.Hash
 import Orchard.Specs.Pallas
 
 /-!
-What a valid name vote is. Definitions only: the three `_eq` lemmas just unfold a hash.
+What a valid vote is. Definitions only: the three `_eq` lemmas just unfold a hash.
 
 A vote with public values `root`, `pollId`, `nullifier`, `rk` is valid (`IsVote`) when hidden
-`ak`, `nk` and a voter entry exist such that the address is mine, the name is listed, the
+`ak`, `nk` and a voter entry exist such that the address is mine, the entry is listed, the
 nullifier is right and the signing key is mine.
 -/
 
@@ -22,22 +22,22 @@ def voterEntryLabel : Fp := 0x664c5f65746f565f656d614e5f534e5a
 def nullifierLabel : Fp := 0x664e5f65746f565f656d614e5f534e5a
 
 structure VoterEntry (F : Type) where
-  name : F
+  number : F
   diversifiedBase : Point F
   transmissionKey : Point F
 deriving ProvableStruct
 
 def VoterEntry.message (entry : VoterEntry Fp) : Vector Fp 6 :=
-  #v[voterEntryLabel, entry.name, entry.diversifiedBase.x, entry.diversifiedBase.y,
+  #v[voterEntryLabel, entry.number, entry.diversifiedBase.x, entry.diversifiedBase.y,
     entry.transmissionKey.x, entry.transmissionKey.y]
 
 def VoterEntry.hash (entry : VoterEntry Fp) : Fp := ConstantLength.value entry.message
 
 def parent (left right : Fp) : Fp := ConstantLength.value #v[left, right]
 
-def nullifierMessage (nk pollId name : Fp) : Vector Fp 4 := #v[nullifierLabel, nk, pollId, name]
+def nullifierMessage (nk pollId number : Fp) : Vector Fp 4 := #v[nullifierLabel, nk, pollId, number]
 
-def nullifier (nk pollId name : Fp) : Fp := ConstantLength.value (nullifierMessage nk pollId name)
+def nullifier (nk pollId number : Fp) : Fp := ConstantLength.value (nullifierMessage nk pollId number)
 
 theorem VoterEntry.hash_eq (entry : VoterEntry Fp) :
     entry.hash = ConstantLength.value entry.message := rfl
@@ -45,8 +45,8 @@ theorem VoterEntry.hash_eq (entry : VoterEntry Fp) :
 theorem parent_eq (left right : Fp) : parent left right = ConstantLength.value #v[left, right] :=
   rfl
 
-theorem nullifier_eq (nk pollId name : Fp) :
-    nullifier nk pollId name = ConstantLength.value (nullifierMessage nk pollId name) := rfl
+theorem nullifier_eq (nk pollId number : Fp) :
+    nullifier nk pollId number = ConstantLength.value (nullifierMessage nk pollId number) := rfl
 
 attribute [irreducible] VoterEntry.hash parent nullifier
 
@@ -73,9 +73,10 @@ end AnyHash
 def voterLeaves (voters : List (VoterEntry Fp)) (index : ℕ) : Fp :=
   (voters[index]?.map VoterEntry.hash).getD 0
 
-/-- The poll's list has each name once, and `root` is its root. Checked outside the circuit. -/
+/-- The poll's list has each number once, and `root` is its root. The number is the entry's place in
+the list, so the `voter-list` crate cannot repeat one. -/
 structure IsVoterList (voters : List (VoterEntry Fp)) (root : Fp) : Prop where
-  names_once : (voters.map (·.name)).Nodup
+  numbers_once : (voters.map (·.number)).Nodup
   root_eq : root = treeRoot parent 20 (voterLeaves voters)
 
 /-! ## The four rules -/
@@ -91,7 +92,7 @@ def AddressIsMine (P : Params) (ak : Point Fp) (nk : Fp) (entry : VoterEntry Fp)
   AddressIntegrity.Spec P.commitIvkGenerators P.commitIvkStart P.commitIvkBlindingBase
     ak.x nk entry.diversifiedBase entry.transmissionKey
 
-def NameIsListed (entry : VoterEntry Fp) (root : Fp) : Prop := PathTo parent 20 entry.hash root
+def EntryIsListed (entry : VoterEntry Fp) (root : Fp) : Prop := PathTo parent 20 entry.hash root
 
 def SigningKeyIsMine (P : Params) (ak rk : Point Fp) : Prop :=
   ∃ alpha : Fq, rk = alpha • P.spendAuthBase + ak
@@ -102,14 +103,14 @@ structure IsVote (P : Params) (root pollId nf : Fp) (rk ak : Point Fp) (nk : Fp)
   base_onCurve : entry.diversifiedBase.OnCurve
   transmissionKey_onCurve : entry.transmissionKey.OnCurve
   address_is_mine : AddressIsMine P ak nk entry
-  name_is_listed : NameIsListed entry root
-  nullifier_is_right : nf = nullifier nk pollId entry.name
+  entry_is_listed : EntryIsListed entry root
+  nullifier_is_right : nf = nullifier nk pollId entry.number
   signing_key_is_mine : SigningKeyIsMine P ak rk
 
 /-! ## The same numbers as the Rust (`tests/frozen/hashes.txt`) -/
 
 def Conformance.alicesEntry : VoterEntry Fp where
-  name := 5
+  number := 5
   diversifiedBase :=
     { x := 15377508183678168539400438112042275664365169822152234251074096696272887294372
       y := 8359890709780433326849556195739054489534479213962992547876080013243177363739 }

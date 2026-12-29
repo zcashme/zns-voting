@@ -1,10 +1,10 @@
 mod address_is_mine;
-mod name_is_listed;
+mod entry_is_listed;
 mod nullifier_is_right;
 mod signing_key_is_mine;
 
 pub(super) use address_is_mine::check_address_is_mine;
-pub(super) use name_is_listed::{calculate_voter_entry, calculate_voter_list_root};
+pub(super) use entry_is_listed::{calculate_voter_entry, calculate_voter_list_root};
 pub(super) use nullifier_is_right::calculate_nullifier;
 pub(super) use signing_key_is_mine::calculate_randomized_key;
 

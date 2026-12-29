@@ -15,8 +15,8 @@ use crate::{
 pub enum RoundQuiescence {
     /// Every decided vote has been counted.
     NoWorkLeft,
-    /// None of the wallet's addresses has a name on the voter list.
-    NoEligibleNames,
+    /// None of the wallet's addresses is on the voter list.
+    NoEligibleEntries,
     /// Nothing is sent until these questions have a choice or a skip.
     NeedsBallot {
         open_questions: Vec<u32>,
@@ -180,8 +180,8 @@ fn quiescence_of(plan: &RoundPlan) -> RoundQuiescence {
     if plan.voter_list == VoterListState::DoesNotMatchRound {
         return RoundQuiescence::ListDoesNotMatchRound;
     }
-    if plan.owned_names.is_empty() {
-        return RoundQuiescence::NoEligibleNames;
+    if plan.owned_entries.is_empty() {
+        return RoundQuiescence::NoEligibleEntries;
     }
     if !plan.refused_batches.is_empty() {
         let round_ended = |(_, refusal): &(i64, Refusal)| *refusal == Refusal::RoundEnded;

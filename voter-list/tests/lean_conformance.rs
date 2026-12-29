@@ -12,9 +12,8 @@ use zns_voter_list::{
     backend::{diversified_base, transmission_key, transmission_point},
     VoterTree,
 };
-use zns_voting_circuit::hashes::name_to_field;
 
-const LEAN_FILE: &str = "../lean/NameVote/VoterList.lean";
+const LEAN_FILE: &str = "../lean/VoterList.lean";
 const BLOCK_START: &str = "-- BEGIN numbers from the Rust";
 const BLOCK_END: &str = "-- END numbers from the Rust";
 
@@ -47,13 +46,13 @@ fn lean_point(point: pallas::Point) -> String {
 
 fn lean_voters(tree: &VoterTree) -> String {
     let mut voters = String::new();
-    for voter in tree.voters() {
+    for (entry_number, address) in (0..).zip(tree.addresses()) {
         writeln!(
             voters,
-            "  {{ name := {}\n    diversifiedBase := {}\n    transmissionKey := {} }},",
-            decimal(name_to_field(voter.name())),
-            lean_point(*diversified_base(voter.address())),
-            lean_point(*transmission_point(&transmission_key(voter.address()))),
+            "  {{ number := {}\n    diversifiedBase := {}\n    transmissionKey := {} }},",
+            entry_number,
+            lean_point(*diversified_base(address)),
+            lean_point(*transmission_point(&transmission_key(address))),
         )
         .unwrap();
     }
@@ -62,14 +61,8 @@ fn lean_voters(tree: &VoterTree) -> String {
 
 /// Five voters, so that three levels of the tree have a slot with no right neighbour.
 fn numbers_for_lean() -> String {
-    let five_voters = voter_tree(&[
-        ("alice", 1),
-        ("alice2", 1),
-        ("bob", 2),
-        ("carol", 3),
-        ("dave", 2),
-    ]);
-    let one_voter = voter_tree(&[("alice", 1)]);
+    let five_voters = voter_tree(&[1, 1, 2, 3, 2]);
+    let one_voter = voter_tree(&[1]);
     let no_voters = voter_tree(&[]);
     format!(
         "def Conformance.fiveVoters : List (VoterEntry Fp) := [\n{}]\n\n\

@@ -16,7 +16,7 @@ pub(super) type PointCells = NonIdentityPoint<pallas::Affine, EccChip<OrchardFix
 pub(super) struct SharedValues {
     pub(super) spend_validating_key: PointCells,
     pub(super) nullifier_deriving_key: FieldCell,
-    pub(super) name: FieldCell,
+    pub(super) entry_number: FieldCell,
     pub(super) diversified_base: PointCells,
     pub(super) transmission_key: PointCells,
     pub(super) public_poll_id: FieldCell,
@@ -51,10 +51,10 @@ impl SharedValues {
             config.advice[0],
             circuit.nullifier_deriving_key,
         )?;
-        let name = assign_free_advice(
-            layouter.namespace(|| "witness name"),
+        let entry_number = assign_free_advice(
+            layouter.namespace(|| "witness entry number"),
             config.advice[0],
-            circuit.name,
+            circuit.entry_number,
         )?;
         let [voter_entry_label, nullifier_label, public_poll_id] = layouter.assign_region(
             || "labels and poll ID",
@@ -85,7 +85,7 @@ impl SharedValues {
         Ok(Self {
             spend_validating_key,
             nullifier_deriving_key,
-            name,
+            entry_number,
             diversified_base,
             transmission_key,
             public_poll_id,

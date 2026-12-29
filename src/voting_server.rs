@@ -6,13 +6,13 @@ use crate::backend::pasta_curves::pallas;
 ///
 /// The round itself comes from the wallet when it opens the session.
 pub trait VotingServer: Send + Sync {
-    /// Every name on the round's voter list with the address it had at the snapshot.
+    /// The unified address of every entry on the round's voter list, in the list's order.
     ///
     /// The SDK does not trust the answer. It rebuilds the root and compares it with the round's.
     fn voter_list(
         &self,
         round_id: pallas::Base,
-    ) -> impl Future<Output = Result<Vec<(String, String)>, ServerUnreachable>> + Send;
+    ) -> impl Future<Output = Result<Vec<String>, ServerUnreachable>> + Send;
 
     /// Sends [`BallotBatch::to_bytes`](zns_voting_circuit::ballot::BallotBatch::to_bytes).
     fn submit_batch(
@@ -32,7 +32,7 @@ impl<Server: VotingServer> VotingServer for std::sync::Arc<Server> {
     fn voter_list(
         &self,
         round_id: pallas::Base,
-    ) -> impl Future<Output = Result<Vec<(String, String)>, ServerUnreachable>> + Send {
+    ) -> impl Future<Output = Result<Vec<String>, ServerUnreachable>> + Send {
         self.as_ref().voter_list(round_id)
     }
 

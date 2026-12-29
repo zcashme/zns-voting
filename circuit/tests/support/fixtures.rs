@@ -1,6 +1,6 @@
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
-use zns_voter_list::{Network, RegistrySnapshot, VoterTree};
+use zns_voter_list::{Network, VoterTree};
 use zns_voting_circuit::backend::halo2_proofs::{circuit::Value, dev::MockProver};
 use zns_voting_circuit::backend::orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
@@ -11,9 +11,8 @@ use zns_voting_circuit::backend::pasta_curves::{
     pallas,
 };
 pub use zns_voting_circuit::backend::spend_auth_randomizer;
-use zns_voting_circuit::{
-    hashes::name_to_field,
-    name_vote::{NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2},
+use zns_voting_circuit::name_vote::{
+    NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2,
 };
 
 use super::requirements::{HiddenValues, PublicValues};
@@ -96,27 +95,23 @@ pub fn bob() -> Person {
 pub struct VoterList(VoterTree);
 
 impl VoterList {
-    pub fn new(registrations: &[(&str, Address)]) -> Self {
-        let registrations = registrations
-            .iter()
-            .map(|(name, address)| (name.to_string(), orchard_unified_address(address)));
-        let snapshot = RegistrySnapshot::new(Network::Main, registrations).unwrap();
-        Self(VoterTree::new(&snapshot).unwrap())
+    pub fn new(addresses: &[Address]) -> Self {
+        let unified_addresses = addresses.iter().map(orchard_unified_address);
+        Self(VoterTree::new(Network::Main, unified_addresses).unwrap())
     }
 
-    /// In the order the tree puts them: `alice`, `alice2`, `bob`, `carol`, then the others.
+    /// Alice has entries 0 and 1 at one address and 3 at a change address. Bob has entry 2. The
+    /// other 439 belong to someone else.
     pub fn example() -> Self {
         let others = Person::new(3);
-        let other_names: Vec<_> = (0..439).map(|index| format!("name{index:03}")).collect();
-        let mut registrations = vec![
-            ("alice", alice().address(7)),
-            ("alice2", alice().address(7)),
-            ("bob", bob().address(0)),
-            ("carol", alice().change_address()),
+        let mut addresses = vec![
+            alice().address(7),
+            alice().address(7),
+            bob().address(0),
+            alice().change_address(),
         ];
-        let other_addresses = (0..439).map(|index| others.address(index));
-        registrations.extend(other_names.iter().map(String::as_str).zip(other_addresses));
-        Self::new(&registrations)
+        addresses.extend((0..439).map(|index| others.address(index)));
+        Self::new(&addresses)
     }
 
     pub fn root(&self) -> pallas::Base {
@@ -124,7 +119,7 @@ impl VoterList {
     }
 
     pub fn path(&self, position: usize) -> VoterTreePath {
-        self.0.path(self.0.voters()[position].name()).unwrap()
+        self.0.path(position as u32).unwrap()
     }
 
     pub fn witness(&self, voter: &Person, position: usize) -> NameVoteWitness {
@@ -137,11 +132,9 @@ impl VoterList {
         position: usize,
         randomizer: pallas::Scalar,
     ) -> NameVoteWitness {
-        let listed = &self.0.voters()[position];
         NameVoteWitness::new(
             voter.viewing_key.clone(),
-            *listed.address(),
-            name_to_field(listed.name()),
+            self.0.addresses()[position],
             self.path(position),
             randomizer,
         )
@@ -168,7 +161,7 @@ impl Vote {
                 alpha: reveal(circuit.randomizer),
                 g_d: reveal(circuit.diversified_base),
                 pk_d: reveal(circuit.transmission_key),
-                name: reveal(circuit.name),
+                entry_number: reveal(circuit.entry_number),
                 is_right_child: circuit.is_right_child.map(reveal),
                 siblings: circuit.siblings.map(reveal),
             },
@@ -197,7 +190,7 @@ impl Vote {
             randomizer: Value::known(hidden.alpha),
             diversified_base: Value::known(hidden.g_d),
             transmission_key: Value::known(hidden.pk_d),
-            name: Value::known(hidden.name),
+            entry_number: Value::known(hidden.entry_number),
             is_right_child: hidden.is_right_child.map(Value::known),
             siblings: hidden.siblings.map(Value::known),
         }

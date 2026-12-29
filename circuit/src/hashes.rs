@@ -12,17 +12,11 @@ use crate::backend::pasta_curves::{
 };
 use crate::backend::{diversified_base, transmission_key, transmission_point};
 
-pub const NAME_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Nm";
 pub const ROUND_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Rd";
 pub const POLL_ID_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Id";
 pub const VOTER_ENTRY_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Lf";
 pub const NULLIFIER_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Nf";
 pub const BALLOT_SIGNATURE_LABEL: &[u8; 16] = b"ZNS_Name_Vote_Sg";
-
-/// Takes the name without `.zec`.
-pub fn name_to_field(name: &str) -> pallas::Base {
-    hash_to_field(NAME_LABEL, name.as_bytes())
-}
 
 pub(crate) fn hash_to_field(label: &[u8; 16], message: &[u8]) -> pallas::Base {
     let digest = blake2b_simd::Params::new()
@@ -32,10 +26,10 @@ pub(crate) fn hash_to_field(label: &[u8; 16], message: &[u8]) -> pallas::Base {
     pallas::Base::from_uniform_bytes(digest.as_array())
 }
 
-pub fn voter_entry_hash(name: pallas::Base, address: &Address) -> pallas::Base {
+pub fn voter_entry_hash(entry_number: u32, address: &Address) -> pallas::Base {
     poseidon_hash(voter_entry_inputs(
         label_to_field(VOTER_ENTRY_LABEL),
-        name,
+        pallas::Base::from(u64::from(entry_number)),
         coordinates(*diversified_base(address)),
         coordinates(*transmission_point(&transmission_key(address))),
     ))
@@ -48,25 +42,25 @@ pub fn voter_tree_parent(left: pallas::Base, right: pallas::Base) -> pallas::Bas
 pub(crate) fn vote_nullifier(
     nullifier_deriving_key: pallas::Base,
     poll_id: pallas::Base,
-    name: pallas::Base,
+    entry_number: pallas::Base,
 ) -> pallas::Base {
     poseidon_hash(nullifier_inputs(
         label_to_field(NULLIFIER_LABEL),
         nullifier_deriving_key,
         poll_id,
-        name,
+        entry_number,
     ))
 }
 
 pub(crate) fn voter_entry_inputs<Element>(
     label: Element,
-    name: Element,
+    entry_number: Element,
     [diversified_base_x, diversified_base_y]: [Element; 2],
     [transmission_key_x, transmission_key_y]: [Element; 2],
 ) -> [Element; 6] {
     [
         label,
-        name,
+        entry_number,
         diversified_base_x,
         diversified_base_y,
         transmission_key_x,
@@ -78,9 +72,9 @@ pub(crate) fn nullifier_inputs<Element>(
     label: Element,
     nullifier_deriving_key: Element,
     poll_id: Element,
-    name: Element,
+    entry_number: Element,
 ) -> [Element; 4] {
-    [label, nullifier_deriving_key, poll_id, name]
+    [label, nullifier_deriving_key, poll_id, entry_number]
 }
 
 pub(crate) fn label_to_field(label: &[u8; 16]) -> pallas::Base {

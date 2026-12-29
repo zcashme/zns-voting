@@ -4,7 +4,7 @@ use support::{fixtures::*, requirements::broken_requirements};
 use zns_voting_circuit::backend::orchard::keys::SpendValidatingKey;
 use zns_voting_circuit::backend::pasta_curves::pallas;
 use zns_voting_circuit::{
-    hashes::{name_to_field, voter_entry_hash},
+    hashes::voter_entry_hash,
     name_vote::{
         NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VoterTreePath, WitnessError,
         VOTER_TREE_DEPTH,
@@ -12,7 +12,7 @@ use zns_voting_circuit::{
 };
 
 #[test]
-fn owner_of_a_listed_name_can_prove_it() {
+fn owner_of_a_listed_entry_can_prove_it() {
     let voter_list = VoterList::example();
     let proving_key = NameVoteProvingKey::build();
     let verifying_key = NameVoteVerifyingKey::build();
@@ -31,16 +31,14 @@ fn owner_of_a_listed_name_can_prove_it() {
 fn every_kind_of_position_works() {
     let last = (1 << VOTER_TREE_DEPTH) - 1;
     let voter = alice();
-    let name = name_to_field("alice");
     let siblings = core::array::from_fn(|level| pallas::Base::from(level as u64 + 100));
     let single_bits = (0..VOTER_TREE_DEPTH).map(|level| 1 << level);
     for position in single_bits.chain([0, last, 0b1010_1010_1010_1010_1010]) {
         let path = VoterTreePath::new(position, siblings).unwrap();
-        let expected_root = path.root(voter_entry_hash(name, &voter.address(0)));
+        let expected_root = path.root(voter_entry_hash(position, &voter.address(0)));
         let witness = NameVoteWitness::new(
             voter.viewing_key.clone(),
             voter.address(0),
-            name,
             path,
             random_scalar(),
         )
@@ -72,7 +70,7 @@ fn wallet_signs_with_the_key_in_the_statement() {
 }
 
 #[test]
-fn nullifier_depends_only_on_owner_poll_and_name() {
+fn nullifier_depends_only_on_owner_poll_and_entry_number() {
     let voter_list = VoterList::example();
     let nullifier = |voter: &Person, position, poll| {
         let witness = voter_list.witness(voter, position);
@@ -84,13 +82,15 @@ fn nullifier_depends_only_on_owner_poll_and_name() {
     assert_ne!(alice_in_first_poll, nullifier(&alice(), 1, "first"));
     assert_ne!(alice_in_first_poll, nullifier(&bob(), 2, "first"));
 
-    let shorter_list =
-        VoterList::new(&[("aaron", bob().address(0)), ("alice", alice().address(7))]);
-    let moved = shorter_list.witness(&alice(), 1);
-    assert_eq!(
-        alice_in_first_poll,
-        moved.statement(poll_id("first")).unwrap().nullifier
-    );
+    let shorter_list = VoterList::new(&[bob().address(0), alice().address(7)]);
+    let nullifier_in = |voter_list: &VoterList, position| {
+        let witness = voter_list.witness(&alice(), position);
+        witness.statement(poll_id("first")).unwrap().nullifier
+    };
+    // Entry 1 is Alice's on both lists. At another place she has another nullifier, so a poll ID
+    // must belong to one list.
+    assert_eq!(nullifier_in(&shorter_list, 1), nullifier_in(&voter_list, 1));
+    assert_ne!(nullifier_in(&shorter_list, 1), alice_in_first_poll);
 }
 
 #[test]
@@ -111,7 +111,6 @@ fn wallet_is_told_early_about_impossible_votes() {
     let someone_elses_address = NameVoteWitness::new(
         bob().viewing_key,
         alice().address(7),
-        name_to_field("alice"),
         voter_list.path(0),
         random_scalar(),
     );

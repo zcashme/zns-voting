@@ -362,7 +362,7 @@ fn a_viewing_key_is_not_enough_to_vote() {
 #[test]
 fn a_proof_for_another_voter_list_is_refused() {
     let poll = Poll::new();
-    let mallorys_list = VoterList::new(&[("mallory", bob().address(0))]);
+    let mallorys_list = VoterList::new(&[bob().address(0)]);
     let vote = prove_vote(&mallorys_list, &bob(), 0, &poll.round, 1, 1);
     let ballot = vote.into_ballot(&poll.round);
     assert_eq!(poll.check(&ballot), Err(BallotError::InvalidProof));
