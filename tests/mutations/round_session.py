@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "
 from runner import cargo_test, run, tests
 
 STORAGE = "src/storage/mod.rs"
+SCHEMA = "src/storage/schema.rs"
 PLAN = "src/round_plan.rs"
 EXECUTOR = "src/round_executor.rs"
 DRIVER = "src/round_driver.rs"
@@ -40,6 +41,8 @@ CHANGES = {
     "a batch with no answer is assumed counted": [(EXECUTOR, "if self.server.is_counted(self.round_id, nullifier).await? {", "if self.server.is_counted(self.round_id, nullifier).await.is_ok() {")],
     "answers are not checked against the round": [(EXECUTOR, ".map_err(|_| VotingError::NoSuchAnswer)?;", ".ok();")],
     "signatures are taken for any batch": never(EXECUTOR, "!self.plan()?.batches_awaiting_signatures.contains(&batch_id)"),
+    "only the wallet's first entry votes": [(PLAN, "in owned_entries {", "in owned_entries.iter().take(1) {")],
+    "an address votes once however many entries it has": [(SCHEMA, "PRIMARY KEY (round_id, account_id, position)", "PRIMARY KEY (round_id, account_id, address)")],
     "a batch can hold 51 votes": [(EXECUTOR, "unproven_votes.chunks(MAX_BATCH_VOTES)", "unproven_votes.chunks(MAX_BATCH_VOTES + 1)")],
     "a refused batch is recorded as counted": [(EXECUTOR, "Submission::Refused(refusal) => (BatchStage::Refused, Some(refusal)),", "Submission::Refused(_) => (BatchStage::Counted, None),")],
     "cancelling is ignored": never(DRIVER, "control.is_cancelled()"),
@@ -49,7 +52,7 @@ CHANGES = {
     "a finished step is not in the report": [(DRIVER, "            report.finished_steps.push(step);\n", "")],
     "a silent server does not stop the run": [(DRIVER, "StepOutcome::ServerUnreachable => break RoundQuiescence::ServerUnreachable,", "StepOutcome::ServerUnreachable => {}")],
     "a wrong voter list is not reported": never(DRIVER, "plan.voter_list == VoterListState::DoesNotMatchRound"),
-    "having no listed name is not reported": never(DRIVER, "plan.owned_names.is_empty()"),
+    "having no listed entry is not reported": never(DRIVER, "plan.owned_entries.is_empty()"),
     "waiting for signatures is not reported": never(DRIVER, "!plan.batches_awaiting_signatures.is_empty()"),
     "open questions are not reported": never(DRIVER, "!plan.open_questions.is_empty()"),
     "a refusal is not reported": never(DRIVER, "!plan.refused_batches.is_empty()"),

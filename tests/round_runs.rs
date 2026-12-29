@@ -34,7 +34,18 @@ fn a_round_runs_from_answers_to_counted_votes() {
     let report = run(&executor);
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     let plan = report.plan.unwrap();
-    assert_eq!(plan.owned_names, ["alice", "alice2", "carol"]);
+    let owned_entries = plan.owned_entries.iter();
+    let owned_entries: Vec<_> = owned_entries
+        .map(|entry| (entry.entry_number, entry.address))
+        .collect();
+    assert_eq!(
+        owned_entries,
+        [
+            (ALICE, alice().address(7)),
+            (ALICE2, alice().address(7)),
+            (CAROL, alice().change_address())
+        ]
+    );
     assert_eq!((plan.counted_votes, plan.owed_votes), (9, 0));
     assert_eq!(
         poll.server.totals(),
@@ -48,6 +59,24 @@ fn a_round_runs_from_answers_to_counted_votes() {
     ));
     assert_eq!(poll.server.received_batch_count(), 1);
     assert_eq!(poll.server.voter_list_request_count(), 1);
+}
+
+#[test]
+fn ten_entries_at_one_address_are_ten_votes() {
+    let voter_tree = voter_tree(&[alice().address(7); 10]);
+    let poll = Poll::with_voter_list(example_round(&voter_tree), voter_tree.addresses());
+    let executor = poll.fresh_executor(&alice());
+    let mut intents = choices(&[(1, 1)]);
+    intents.extend(skips(&[2, 3]));
+    executor.set_ballot_intents(&intents).unwrap();
+
+    let report = run_and_sign(&executor, &alice());
+    assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
+    let plan = report.plan.unwrap();
+    let owned_entries = plan.owned_entries.iter().map(|entry| entry.entry_number);
+    assert!(owned_entries.eq(0..10));
+    assert_eq!((plan.counted_votes, plan.owed_votes), (10, 0));
+    assert_eq!(poll.server.totals()[0], [0, 10]);
 }
 
 #[test]
@@ -88,7 +117,7 @@ fn nothing_is_sent_while_a_question_is_open() {
 }
 
 #[test]
-fn a_wallet_with_no_listed_name_is_told_so() {
+fn a_wallet_with_no_listed_address_is_told_so() {
     let poll = Poll::new();
     let stranger = Wallet::new(9);
     let executor = poll.fresh_executor(&stranger);
@@ -98,7 +127,7 @@ fn a_wallet_with_no_listed_name_is_told_so() {
     let report = run(&executor);
     assert!(matches!(
         report.quiescence,
-        RoundQuiescence::NoEligibleNames
+        RoundQuiescence::NoEligibleEntries
     ));
     assert_eq!(report.finished_steps, [NextStep::LoadVoterList]);
 }
@@ -106,17 +135,20 @@ fn a_wallet_with_no_listed_name_is_told_so() {
 #[test]
 fn a_voter_list_that_is_not_the_rounds_stops_everything() {
     let round = example_round(&example_voter_tree());
-    let mut with_a_name_added = example_registrations();
-    with_a_name_added.push(("mallory", Wallet::new(9).address(0)));
-    let mut with_a_name_left_out = example_registrations();
-    with_a_name_left_out.pop();
-    let mut with_an_address_swapped = example_registrations();
-    with_an_address_swapped[2].1 = Wallet::new(9).address(0);
+    let mut with_an_entry_added = example_addresses();
+    with_an_entry_added.push(Wallet::new(9).address(0));
+    let mut with_an_entry_left_out = example_addresses();
+    with_an_entry_left_out.pop();
+    let mut with_an_address_swapped = example_addresses();
+    with_an_address_swapped[2] = Wallet::new(9).address(0);
+    let mut in_another_order = example_addresses();
+    in_another_order.swap(0, 2);
 
     for served in [
-        with_a_name_added,
-        with_a_name_left_out,
+        with_an_entry_added,
+        with_an_entry_left_out,
         with_an_address_swapped,
+        in_another_order,
     ] {
         let poll = Poll::with_voter_list(round.clone(), &served);
         let executor = poll.fresh_executor(&alice());
@@ -130,7 +162,7 @@ fn a_voter_list_that_is_not_the_rounds_stops_everything() {
         ));
         let plan = report.plan.unwrap();
         assert_eq!(plan.voter_list, VoterListState::DoesNotMatchRound);
-        assert!(plan.owned_names.is_empty());
+        assert!(plan.owned_entries.is_empty());
         assert!(executor.signing_requests().unwrap().is_empty());
         assert_eq!(poll.server.received_batch_count(), 0);
     }
@@ -375,7 +407,7 @@ fn more_votes_than_one_batch_holds_go_in_several() {
         ..example_round(&voter_tree).setup().clone()
     };
     let round = Round::new(setup, questions.collect()).unwrap();
-    let poll = Poll::with_voter_list(round, &example_registrations());
+    let poll = Poll::with_voter_list(round, &example_addresses());
     let executor = poll.fresh_executor(&alice());
     let every_question: Vec<_> = (1..=17)
         .map(|question_number| (question_number, 1))
@@ -398,7 +430,7 @@ fn more_votes_than_one_batch_holds_go_in_several() {
 }
 
 #[test]
-fn a_second_device_is_told_the_name_has_voted() {
+fn a_second_device_is_told_the_entry_has_voted() {
     let poll = Poll::new();
     let first_device = poll.fresh_executor(&bob());
     first_device
@@ -456,7 +488,7 @@ fn an_executor_is_bound_to_one_account_and_one_round() {
     later_setup.creation_height += 1;
     let later_round =
         zns_voting::poll::Round::new(later_setup, poll.round.questions().to_vec()).unwrap();
-    let later_poll = Poll::with_voter_list(later_round, &example_registrations());
+    let later_poll = Poll::with_voter_list(later_round, &example_addresses());
     let alices_in_the_later_round = later_poll.executor(database, "first account", &alice());
     let plan = alices_in_the_later_round.plan().unwrap();
     assert_eq!(plan.open_questions, [1, 2, 3]);

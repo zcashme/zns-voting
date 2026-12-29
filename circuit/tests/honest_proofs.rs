@@ -82,8 +82,7 @@ fn nullifier_depends_only_on_owner_poll_and_entry_number() {
     assert_ne!(alice_in_first_poll, nullifier(&alice(), 1, "first"));
     assert_ne!(alice_in_first_poll, nullifier(&bob(), 2, "first"));
 
-    let shorter_list =
-        VoterList::new(&[("aaron", bob().address(0)), ("alice", alice().address(7))]);
+    let shorter_list = VoterList::new(&[bob().address(0), alice().address(7)]);
     let nullifier_in = |voter_list: &VoterList, position| {
         let witness = voter_list.witness(&alice(), position);
         witness.statement(poll_id("first")).unwrap().nullifier

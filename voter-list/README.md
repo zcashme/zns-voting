@@ -1,29 +1,33 @@
 # zns-voter-list
 
-Turns the registry's names and addresses at one block into the voter tree and its root.
+Turns an ordered list of unified addresses into the voter tree and its root.
 
 ```rust
-let snapshot = RegistrySnapshot::new(Network::Main, names_and_addresses)?;
-let tree = VoterTree::new(&snapshot)?;
-tree.root();          // goes into the round
-tree.path("alice");   // what a proof for alice needs
+let tree = VoterTree::new(Network::Main, unified_addresses)?;
+tree.root();    // goes into the round
+tree.path(5);   // what a proof for entry 5 needs
 ```
 
 ## Rules
 
 | Rule | |
 |---|---|
-| A name appears once | A repeat is an error |
-| A name is 1 to 63 characters of `a`–`z` and `0`–`9`, without `.zec` | Anything else is an error |
-| Voters are sorted by the letters of their names | The order of the input does not change the root |
-| A name with no Orchard address cannot vote | It is left out and reported, and does not stop the list |
-| An address for another network is an error | |
-| At most 1,048,576 voters | The tree has 20 levels |
+| An entry's number is its place in the list, counted from 0 | Another order gives another root |
+| Each entry is one vote | An address can be listed any number of times |
+| An address with no Orchard part is an error | So is one that is invalid or for another network. The error says which entry |
+| At most 1,048,576 entries | The tree has 20 levels |
 | Empty slots are zero | This is the tree the Lean proofs are about |
 
-The name rule is the mint's (`Name::parse` in `zns-mint`). The two must stay the same.
+`zcash_address` decodes the addresses. An expiry date in one is ignored: it is about receiving
+payments, not about owning the address.
 
-Expired names are left out by whoever takes the snapshot, not here. The crate never touches a
-network.
+## What the list's builder must do
+
+This crate knows nothing about names. Whoever builds the list must:
+
+- give every live name one entry, and only one. A name listed twice gets two votes, and nothing
+  here can notice.
+- leave expired names out.
+- use an order that anyone can repeat, such as sorting by name, so that others get the same root.
 
 Building the tree for a million voters takes about 70 seconds.

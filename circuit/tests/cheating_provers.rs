@@ -136,7 +136,7 @@ fn a_path_with_one_wrong_step_is_refused() {
 #[test]
 fn another_list_is_refused() {
     let mut vote = alices_vote();
-    vote.public.root = VoterList::new(&[("bob", bob().address(0))]).root();
+    vote.public.root = VoterList::new(&[bob().address(0)]).root();
     assert_refused(&vote, &[EntryIsListed]);
 }
 

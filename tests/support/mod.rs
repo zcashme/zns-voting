@@ -17,7 +17,7 @@ use zns_voting::backend::orchard::{
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
     vote::SigningRequest,
-    voter_list::{Network, RegistrySnapshot, VoterTree},
+    voter_list::{Network, VoterTree},
     NameVoteProvingKey, NameVoteVerifyingKey,
 };
 
@@ -110,29 +110,34 @@ pub fn bob() -> Wallet {
     Wallet::new(2)
 }
 
-pub fn voter_tree(registrations: &[(&str, Address)]) -> VoterTree {
-    let registrations = registrations
-        .iter()
-        .map(|(name, address)| (name.to_string(), orchard_unified_address(address)));
-    let snapshot = RegistrySnapshot::new(Network::Main, registrations).unwrap();
-    VoterTree::new(&snapshot).unwrap()
+pub fn voter_tree(addresses: &[Address]) -> VoterTree {
+    VoterTree::new(Network::Main, addresses.iter().map(orchard_unified_address)).unwrap()
 }
 
-/// Alice has `alice` and `alice2` at one address and `carol` at a change address. Bob has `bob`.
-pub fn example_registrations() -> Vec<(&'static str, Address)> {
+/// The entries of the example list, each called after the name it stands for.
+pub const ALICE: u32 = 0;
+pub const ALICE2: u32 = 1;
+pub const BOB: u32 = 2;
+pub const CAROL: u32 = 3;
+pub const DAVE: u32 = 4;
+pub const ERIN: u32 = 5;
+pub const NOT_ON_THE_LIST: u32 = 6;
+
+/// Alice has `ALICE` and `ALICE2` at one address and `CAROL` at a change address. Bob has `BOB`.
+pub fn example_addresses() -> Vec<Address> {
     let others = Wallet::new(3);
     vec![
-        ("alice", alice().address(7)),
-        ("alice2", alice().address(7)),
-        ("bob", bob().address(0)),
-        ("carol", alice().change_address()),
-        ("dave", others.address(0)),
-        ("erin", others.address(1)),
+        alice().address(7),
+        alice().address(7),
+        bob().address(0),
+        alice().change_address(),
+        others.address(0),
+        others.address(1),
     ]
 }
 
 pub fn example_voter_tree() -> VoterTree {
-    voter_tree(&example_registrations())
+    voter_tree(&example_addresses())
 }
 
 pub fn example_round(voter_tree: &VoterTree) -> Round {

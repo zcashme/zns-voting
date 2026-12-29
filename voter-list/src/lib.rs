@@ -1,6 +1,6 @@
 pub mod backend;
-mod registry_snapshot;
+mod orchard_part;
 mod voter_tree;
 
-pub use registry_snapshot::{Network, RegistrySnapshot, SnapshotError, Voter, MAX_NAME_LENGTH};
-pub use voter_tree::{TooManyVoters, VoterTree, MAX_VOTERS};
+pub use voter_tree::{VoterListError, VoterTree, MAX_VOTERS};
+pub use zcash_protocol::consensus::NetworkType as Network;

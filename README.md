@@ -1,7 +1,8 @@
 # zns-voting
 
-Anonymous voting for owners of Zcash names. One name is one vote, anyone can check the result,
-and nobody learns which name cast which vote.
+Anonymous voting for owners of Zcash names. A round has a list of addresses, one entry for each
+name. One entry is one vote, anyone can check the result, and nobody learns which entry cast which
+vote.
 
 **Not audited. Do not use it for real votes yet.**
 
@@ -10,8 +11,8 @@ and nobody learns which name cast which vote.
 | Crate | Folder | Description |
 |---|---|---|
 | `zns-voting` | `.` | The wallet SDK. A wallet records answers, signs when asked and calls run; the SDK owns every step in between. |
-| `zns-voter-list` | `voter-list/` | Turns the registry's names and addresses at one block into the voter tree and its root. |
-| `zns-voting-circuit` | `circuit/` | The Halo 2 proof that a vote comes from the owner of a listed name, plus rounds, ballots and the one check a voting server runs on them. |
+| `zns-voter-list` | `voter-list/` | Turns an ordered list of unified addresses into the voter tree and its root. |
+| `zns-voting-circuit` | `circuit/` | The Halo 2 proof that a vote comes from the owner of an entry on the list, plus rounds, ballots and the one check a voting server runs on them. |
 
 ## Architecture
 
@@ -22,8 +23,8 @@ zns-voting
 ├── round_plan ─────── reads saved state and says what is left
 ├── storage ────────── SQLite: answers, proofs, and how far each vote has got
 ├── voting_server ──── the one connection, as an interface
-├── eligibility, vote  finding the wallet's names; proving and assembling ballots
-├── zns-voter-list ─── names + addresses → tree → root
+├── eligibility, vote  finding the wallet's entries; proving and assembling ballots
+├── zns-voter-list ─── addresses → tree → root
 └── zns-voting-circuit
     ├── name_vote ──── the proof
     ├── poll ───────── a round, its questions, and each question's poll ID
@@ -34,17 +35,20 @@ The SDK never fetches a round. The wallet reads and authenticates it and binds i
 
 ## How a vote works
 
-A voter list is every live name and the Orchard address it points to, taken at one Zcash block.
-Its root goes into the round. A vote proves, without showing which entry:
+A voter list is the unified address of every live name at one Zcash block, in a fixed order. An
+entry's number is its place in the list, counted from 0. Names that share an address have an entry
+each, and a vote each. The names themselves are not in the list or the root.
+
+The list's root goes into the round. A vote proves, without showing which entry:
 
 | The proof shows | Rule |
 |---|---|
 | The address is mine | `pk_d = [CommitIvk(ak, nk, rivk)] g_d` |
-| The name is listed | `Poseidon(label, name, g_d, pk_d)` is under the round's root |
-| The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, name)` |
+| The entry is listed | `Poseidon(label, number, g_d, pk_d)` is under the round's root |
+| The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, number)` |
 | The signing key is mine | `rk = ak + [alpha] G` |
 
-The vote's answer is signed under `rk` with the wallet's spending key. A name has one nullifier
+The vote's answer is signed under `rk` with the wallet's spending key. An entry has one nullifier
 per question, so a second vote on the same question is refused. Answers to different questions
 have different nullifiers and cannot be linked to each other.
 
@@ -106,21 +110,24 @@ should do the same, so that it does not end up with two versions of it.
 
 1. Open the voting database with `VotingDb::open`. Bind the round, the account's viewing key and
    the voting server to a `RoundExecutor`.
-2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every name
+2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every entry
    the wallet owns. Nothing is sent while a question has neither. A skip means "not now" and can
    become a choice later. An answer cannot change once its vote has been handed to the server.
 3. Call `RoundDriver::run`. It plans from saved state, loads the voter list and checks it against
-   the round's root, finds the wallet's names, proves, and returns a `RoundRunReport`.
+   the round's root, finds the wallet's entries, proves, and returns a `RoundRunReport`.
 4. When the report says `NeedsSignatures`, read `signing_requests`, sign each outside the SDK and
    hand the signatures to `provide_signatures`. The spending key never enters the SDK. Run again.
 5. Read the stop reason. `NoWorkLeft` means every vote was counted. The others say what the wallet
-   must do: `NeedsBallot`, `NoEligibleNames`, `ListDoesNotMatchRound`, `RoundEnded`,
+   must do: `NeedsBallot`, `NoEligibleEntries`, `ListDoesNotMatchRound`, `RoundEnded`,
    `ChainTerminal`, `ServerUnreachable`, `Cancelled`.
 
 A run can be killed at any point. The next one reads the database and carries on, and no vote is
 sent twice.
 
 [`examples/run_a_poll.rs`](examples/run_a_poll.rs) runs a whole round with three wallets.
+
+`RoundPlan::owned_entries` gives the wallet's entries by number and address. A wallet that wants to
+show names has to look them up itself.
 
 ## What a voting server does
 
@@ -142,9 +149,9 @@ any resolver.
 
 | Who | Talks to | Checks |
 |---|---|---|
-| Wallet | The voting server | The list gives the round's root, and its own names are on it |
-| Auditor | The voting server and the registry | The list is the registry at the snapshot block |
-| Round creator | The registry, once | Takes the snapshot |
+| Wallet | The voting server | The list gives the round's root, and its own addresses are on it |
+| Auditor | The voting server and the registry | The list has one entry for every live name at the snapshot block, in the agreed order |
+| Vote authority | The registry, once | Builds the list, with each name in it once |
 
 ## Dependency Strategy
 
@@ -163,7 +170,7 @@ either family.
 
 The circuit adds no gates of its own, and a test pins its verifying key on both.
 
-Also: `zcash_address` 0.15 to read the Orchard part of a registered address, which is the same on
+Also: `zcash_address` 0.15 to read the Orchard part of a listed address, which is the same on
 both backends, and `rusqlite` 0.37 with bundled SQLite. Rust 1.97 or newer.
 
 Dependabot checks every dependency weekly. A new `voting-crypto-deps` release arrives as a pull
@@ -173,6 +180,8 @@ request, and CI on it shows whether the circuit's key is still the saved one.
 
 - A real voting server. Only the stand-in exists.
 - The network code behind the `VotingServer` interface.
+- The builder of the voter list. This workspace cannot tell a name listed twice from two names at
+  one address, so whoever builds the list must put each name in it once.
 - A way to list the registry's names as of a past block.
 - An outside audit.
 

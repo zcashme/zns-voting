@@ -1,4 +1,4 @@
-//! A whole round, start to finish: a registry, a round, three wallets and a voting server.
+//! A whole round, start to finish: a voter list, a round, three wallets and a voting server.
 //!
 //!     cargo run --example run_a_poll --features stand-in-server
 
@@ -16,7 +16,7 @@ use zns_voting::backend::orchard::keys::{FullViewingKey, Scope, SpendAuthorizing
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
     stand_in_server::StandInServer,
-    voter_list::{Network, RegistrySnapshot, VoterTree},
+    voter_list::{Network, VoterTree},
     BallotIntent, Decision, NameVoteProvingKey, RoundBinding, RoundDriver, RoundExecutor,
     RoundHostContext, RoundQuiescence, RunControl, VotingDb,
 };
@@ -62,15 +62,15 @@ fn main() {
     let bob = Wallet::new("Bob", 2);
     let carol = Wallet::new("Carol", 3);
 
-    // The round's creator takes the registry as it stood at the snapshot block.
-    let registry = vec![
-        ("alice".to_string(), alice.address()),
-        ("alice2".to_string(), alice.address()),
-        ("bob".to_string(), bob.address()),
-        ("carol".to_string(), carol.address()),
+    // The round's creator lists the address of every name at the snapshot block. Alice has two
+    // names, so she has two entries and two votes.
+    let voter_list = vec![
+        alice.address(),
+        alice.address(),
+        bob.address(),
+        carol.address(),
     ];
-    let snapshot = RegistrySnapshot::new(Network::Main, registry.clone()).unwrap();
-    let voter_list_root = VoterTree::new(&snapshot).unwrap().root();
+    let voter_list_root = VoterTree::new(Network::Main, &voter_list).unwrap().root();
 
     let option = |label| VoteOption::new(label, "").unwrap();
     let round = Round::new(
@@ -104,12 +104,12 @@ fn main() {
     )
     .unwrap();
     println!(
-        "Round {:?} with {} names on its list",
+        "Round {:?} with {} entries on its list",
         round.setup().title,
-        registry.len()
+        voter_list.len()
     );
 
-    let server = StandInServer::new(round.clone(), registry);
+    let server = StandInServer::new(round.clone(), voter_list);
     server.set_time(NOW);
     let server = Arc::new(server);
     let proving_key = Arc::new(NameVoteProvingKey::build());
@@ -146,11 +146,14 @@ fn main() {
             .collect();
         app.set_ballot_intents(&intents).unwrap();
         let stopped = run(&app);
+        let owned_entries = app.plan().unwrap().owned_entries;
+        let entry_numbers: Vec<_> = owned_entries
+            .iter()
+            .map(|entry| entry.entry_number)
+            .collect();
         println!(
-            "{}: {:?}, as {:?}",
-            wallet.owner,
-            stopped,
-            app.plan().unwrap().owned_names
+            "{}: {stopped:?}, with entries {entry_numbers:?}",
+            wallet.owner
         );
 
         // The app is killed here. Everything it knew is in its database file.

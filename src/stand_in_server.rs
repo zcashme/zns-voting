@@ -14,7 +14,7 @@ use crate::voting_server::{Refusal, ServerUnreachable, Submission, VotingServer}
 
 pub struct StandInServer {
     round: Round,
-    voter_list: Vec<(String, String)>,
+    voter_list: Vec<String>,
     verifying_key: NameVoteVerifyingKey,
     state: Mutex<State>,
 }
@@ -30,7 +30,7 @@ struct State {
 }
 
 impl StandInServer {
-    pub fn new(round: Round, voter_list: Vec<(String, String)>) -> Self {
+    pub fn new(round: Round, voter_list: Vec<String>) -> Self {
         Self {
             round,
             voter_list,
@@ -120,10 +120,7 @@ impl StandInServer {
 }
 
 impl VotingServer for StandInServer {
-    async fn voter_list(
-        &self,
-        round_id: pallas::Base,
-    ) -> Result<Vec<(String, String)>, ServerUnreachable> {
+    async fn voter_list(&self, round_id: pallas::Base) -> Result<Vec<String>, ServerUnreachable> {
         let mut state = self.state();
         if state.is_unreachable || round_id != self.round.id() {
             return Err(ServerUnreachable);

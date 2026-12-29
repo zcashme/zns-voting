@@ -16,7 +16,7 @@ use crate::{eligibility::OwnedVoter, round_plan::Decision, voting_server::Refusa
 
 /// Everything the SDK remembers, in one SQLite file beside the wallet's own.
 ///
-/// It holds each vote's mask until the vote is sent. Whoever reads a mask can tell which name
+/// It holds each vote's mask until the vote is sent. Whoever reads a mask can tell which entry
 /// cast that vote.
 pub struct VotingDb {
     connection: Mutex<Connection>,
@@ -72,7 +72,7 @@ pub(crate) enum BatchStage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatchVote {
-    pub(crate) name: String,
+    pub(crate) entry_number: u32,
     pub(crate) question_number: u32,
     pub(crate) option_index: u32,
     pub(crate) nullifier: pallas::Base,
@@ -135,8 +135,8 @@ impl RoundStore<'_> {
         })
     }
 
-    /// Saves the outcome of loading the voter list: the wallet's names, or that the list was
-    /// not the round's.
+    /// Saves the outcome of loading the voter list: the wallet's entries, or that the list
+    /// was not the round's.
     pub(crate) fn save_voter_list_outcome(
         &self,
         owned_voters: Option<&[OwnedVoter]>,
@@ -152,14 +152,13 @@ impl RoundStore<'_> {
                 .flat_map(|sibling| sibling.to_repr())
                 .collect();
             transaction.execute(
-                "INSERT OR REPLACE INTO owned_voter (round_id, account_id, name, address, position, siblings)
-                 VALUES (:round_id, :account_id, :name, :address, :position, :siblings)",
+                "INSERT OR REPLACE INTO owned_voter (round_id, account_id, position, address, siblings)
+                 VALUES (:round_id, :account_id, :position, :address, :siblings)",
                 named_params! {
                     ":round_id": round_id,
                     ":account_id": account_id,
-                    ":name": voter.name,
+                    ":position": voter.entry_number(),
                     ":address": voter.address.to_raw_address_bytes(),
-                    ":position": voter.path.position(),
                     ":siblings": siblings,
                 },
             )?;
@@ -177,17 +176,17 @@ impl RoundStore<'_> {
         let (round_id, account_id) = self.scope();
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT name, address, position, siblings FROM owned_voter
-             WHERE round_id = :round_id AND account_id = :account_id ORDER BY name",
+            "SELECT position, address, siblings FROM owned_voter
+             WHERE round_id = :round_id AND account_id = :account_id ORDER BY position",
         )?;
         let rows = statement.query_map(
             named_params! { ":round_id": round_id, ":account_id": account_id },
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         let mut owned_voters = Vec::new();
         for row in rows {
-            let (name, address, position, siblings): (String, Vec<u8>, u32, Vec<u8>) = row?;
-            owned_voters.push(read_owned_voter(name, &address, position, &siblings)?);
+            let (position, address, siblings): (u32, Vec<u8>, Vec<u8>) = row?;
+            owned_voters.push(read_owned_voter(position, &address, &siblings)?);
         }
         Ok(owned_voters)
     }
@@ -289,7 +288,7 @@ impl RoundStore<'_> {
         for row in rows {
             let (batch_id, stage, refusal): (i64, i64, Option<i64>) = row?;
             let mut statement = connection.prepare(
-                "SELECT name, question_number, option_index, nullifier FROM batch_vote
+                "SELECT entry_number, question_number, option_index, nullifier FROM batch_vote
                  WHERE batch_id = :batch_id ORDER BY place",
             )?;
             let votes = statement.query_map(named_params! { ":batch_id": batch_id }, |row| {
@@ -302,9 +301,9 @@ impl RoundStore<'_> {
             })?;
             let mut batch_votes = Vec::new();
             for vote in votes {
-                let (name, question_number, option_index, nullifier) = vote?;
+                let (entry_number, question_number, option_index, nullifier) = vote?;
                 batch_votes.push(BatchVote {
-                    name,
+                    entry_number,
                     question_number,
                     option_index,
                     nullifier: read_field_element(&nullifier)?,
@@ -341,12 +340,12 @@ impl RoundStore<'_> {
         let batch_id = transaction.last_insert_rowid();
         for (place, vote) in votes.iter().enumerate() {
             transaction.execute(
-                "INSERT INTO batch_vote (batch_id, place, name, question_number, option_index, nullifier)
-                 VALUES (:batch_id, :place, :name, :question_number, :option_index, :nullifier)",
+                "INSERT INTO batch_vote (batch_id, place, entry_number, question_number, option_index, nullifier)
+                 VALUES (:batch_id, :place, :entry_number, :question_number, :option_index, :nullifier)",
                 named_params! {
                     ":batch_id": batch_id,
                     ":place": place as i64,
-                    ":name": vote.name,
+                    ":entry_number": vote.entry_number,
                     ":question_number": vote.question_number,
                     ":option_index": vote.option_index,
                     ":nullifier": vote.nullifier.to_repr(),
@@ -428,9 +427,8 @@ impl RoundStore<'_> {
 }
 
 fn read_owned_voter(
-    name: String,
-    address: &[u8],
     position: u32,
+    address: &[u8],
     siblings: &[u8],
 ) -> Result<OwnedVoter, StorageError> {
     let address: &[u8; 43] = address.try_into().map_err(|_| StorageError::Corrupt)?;
@@ -445,11 +443,7 @@ fn read_owned_voter(
         *sibling = read_field_element(bytes)?;
     }
     let path = VoterTreePath::new(position, path_siblings).map_err(|_| StorageError::Corrupt)?;
-    Ok(OwnedVoter {
-        name,
-        address,
-        path,
-    })
+    Ok(OwnedVoter { address, path })
 }
 
 fn read_field_element(bytes: &[u8]) -> Result<pallas::Base, StorageError> {
