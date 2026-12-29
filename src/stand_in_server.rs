@@ -1,5 +1,5 @@
 //! A voting server that runs in memory, for tests and examples. It does what a chain must do
-//! with a batch: check it, refuse it after the round's end, refuse used nullifiers, count.
+//! with a ballot: check it, refuse it after the round's end, refuse a used nullifier, count.
 
 use std::{
     collections::HashMap,
@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
-use zns_voting_circuit::{ballot::BallotBatch, name_vote::NameVoteVerifyingKey, poll::Round};
+use zns_voting_circuit::{ballot::Ballot, name_vote::NameVoteVerifyingKey, poll::Round};
 
 use crate::voting_server::{Refusal, ServerUnreachable, Submission, VotingServer};
 
@@ -25,7 +25,7 @@ struct State {
     is_unreachable: bool,
     loses_next_reply: bool,
     counted_option_by_nullifier: HashMap<[u8; 32], (u32, u32)>,
-    received_batch_count: usize,
+    received_ballot_count: usize,
     voter_list_request_count: usize,
 }
 
@@ -47,13 +47,13 @@ impl StandInServer {
         self.state().is_unreachable = is_unreachable;
     }
 
-    /// The next batch is handled, but its sender never hears back.
+    /// The next ballot is handled, but its sender never hears back.
     pub fn lose_next_reply(&self) {
         self.state().loses_next_reply = true;
     }
 
-    pub fn received_batch_count(&self) -> usize {
-        self.state().received_batch_count
+    pub fn received_ballot_count(&self) -> usize {
+        self.state().received_ballot_count
     }
 
     pub fn voter_list_request_count(&self) -> usize {
@@ -77,44 +77,38 @@ impl StandInServer {
         self.state.lock().expect("no holder of the lock panics")
     }
 
-    fn receive(&self, batch: &[u8]) -> Result<Submission, ServerUnreachable> {
+    fn receive(&self, ballot: &[u8]) -> Result<Submission, ServerUnreachable> {
         let mut state = self.state();
         if state.is_unreachable {
             return Err(ServerUnreachable);
         }
-        state.received_batch_count += 1;
-        let submission = self.count(&mut state, batch);
+        state.received_ballot_count += 1;
+        let submission = self.count(&mut state, ballot);
         if std::mem::take(&mut state.loses_next_reply) {
             return Err(ServerUnreachable);
         }
         Ok(submission)
     }
 
-    fn count(&self, state: &mut State, batch: &[u8]) -> Submission {
-        let Ok(batch) = BallotBatch::from_bytes(batch) else {
+    fn count(&self, state: &mut State, ballot: &[u8]) -> Submission {
+        let Ok(ballot) = Ballot::from_bytes(ballot) else {
             return Submission::Refused(Refusal::Invalid);
         };
-        if batch.round_id() != self.round.id() {
+        if ballot.round_id != self.round.id() {
             return Submission::Refused(Refusal::UnknownRound);
         }
         if state.now_seconds >= self.round.setup().end_time {
             return Submission::Refused(Refusal::RoundEnded);
         }
-        let Ok(nullifiers) = batch.check(&self.round, &self.verifying_key) else {
+        let Ok(nullifier) = ballot.check(&self.round, &self.verifying_key) else {
             return Submission::Refused(Refusal::Invalid);
         };
-        let nullifiers: Vec<_> = nullifiers
-            .iter()
-            .map(|nullifier| nullifier.to_repr())
-            .collect();
-        let is_used = |nullifier| state.counted_option_by_nullifier.contains_key(nullifier);
-        if nullifiers.iter().any(is_used) {
+        let nullifier = nullifier.to_repr();
+        if state.counted_option_by_nullifier.contains_key(&nullifier) {
             return Submission::Refused(Refusal::NullifierUsed);
         }
-        for (nullifier, vote) in nullifiers.into_iter().zip(batch.votes()) {
-            let answer = (vote.fields.question_number, vote.fields.option_index);
-            state.counted_option_by_nullifier.insert(nullifier, answer);
-        }
+        let answer = (ballot.fields.question_number, ballot.fields.option_index);
+        state.counted_option_by_nullifier.insert(nullifier, answer);
         Submission::Counted
     }
 }
@@ -129,8 +123,8 @@ impl VotingServer for StandInServer {
         Ok(self.voter_list.clone())
     }
 
-    async fn submit_batch(&self, batch: &[u8]) -> Result<Submission, ServerUnreachable> {
-        self.receive(batch)
+    async fn submit_ballot(&self, ballot: &[u8]) -> Result<Submission, ServerUnreachable> {
+        self.receive(ballot)
     }
 
     async fn is_counted(

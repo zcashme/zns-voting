@@ -12,7 +12,7 @@ use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 use rusqlite::{named_params, Connection, OptionalExtension};
 use zns_voting_circuit::name_vote::{VoterTreePath, VOTER_TREE_DEPTH};
 
-use crate::{eligibility::OwnedVoter, round_plan::Decision, voting_server::Refusal};
+use crate::{eligibility::OwnedVoter, round_plan::Decision, vote::Choice, voting_server::Refusal};
 
 /// Everything the SDK remembers, in one SQLite file beside the wallet's own.
 ///
@@ -32,7 +32,6 @@ impl VotingDb {
     }
 
     fn prepare(connection: Connection) -> Result<Self, StorageError> {
-        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         connection.execute_batch(schema::SCHEMA)?;
         Ok(Self {
             connection: Mutex::new(connection),
@@ -59,9 +58,9 @@ pub(crate) enum VoterListStatus {
     DoesNotMatchRound,
 }
 
-/// How far a batch of votes has got. Each stage is saved before the next begins.
+/// How far a ballot has got. Each stage is saved before the next begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum BatchStage {
+pub(crate) enum BallotStage {
     Proven = 1,
     Signed = 2,
     /// Handed to the server. Until an answer is saved, it may or may not have been counted.
@@ -70,20 +69,13 @@ pub(crate) enum BatchStage {
     Refused = 5,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BatchVote {
-    pub(crate) entry_number: u32,
-    pub(crate) question_number: u32,
-    pub(crate) option_index: u32,
-    pub(crate) nullifier: pallas::Base,
-}
-
 #[derive(Clone, Debug)]
-pub(crate) struct StoredBatch {
-    pub(crate) batch_id: i64,
-    pub(crate) stage: BatchStage,
+pub(crate) struct StoredBallot {
+    pub(crate) ballot_id: i64,
+    pub(crate) choice: Choice,
+    pub(crate) nullifier: pallas::Base,
+    pub(crate) stage: BallotStage,
     pub(crate) refusal: Option<Refusal>,
-    pub(crate) votes: Vec<BatchVote>,
 }
 
 /// One account's saved state for one round.
@@ -214,7 +206,7 @@ impl RoundStore<'_> {
     }
 
     /// Saves all the decisions or none. A decision that disagrees with a vote already handed to
-    /// the server is refused. Votes not yet handed over that it changes are dropped, to be
+    /// the server is refused. Ballots not yet handed over that it changes are dropped, to be
     /// proven again.
     pub(crate) fn save_intents(&self, intents: &[(u32, Decision)]) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
@@ -225,10 +217,10 @@ impl RoundStore<'_> {
                 Decision::Choice(option_index) => Some(*option_index),
                 Decision::Skipped => None,
             };
-            let disagreeing_batches = |handed_over: bool| -> Result<Vec<i64>, rusqlite::Error> {
+            let disagreeing_ballots = |handed_over: bool| -> Result<Vec<i64>, rusqlite::Error> {
                 let comparison = if handed_over { ">=" } else { "<" };
                 let mut statement = transaction.prepare(&format!(
-                    "SELECT DISTINCT vote_batch.batch_id FROM vote_batch JOIN batch_vote USING (batch_id)
+                    "SELECT ballot_id FROM ballot
                      WHERE round_id = :round_id AND account_id = :account_id
                        AND question_number = :question_number
                        AND stage {comparison} :sending
@@ -240,23 +232,23 @@ impl RoundStore<'_> {
                         ":round_id": round_id,
                         ":account_id": account_id,
                         ":question_number": question_number,
-                        ":sending": BatchStage::Sending as i64,
-                        ":refused": BatchStage::Refused as i64,
+                        ":sending": BallotStage::Sending as i64,
+                        ":refused": BallotStage::Refused as i64,
                         ":choice": choice,
                     },
                     |row| row.get(0),
                 )?;
                 rows.collect()
             };
-            if !disagreeing_batches(true)?.is_empty() {
+            if !disagreeing_ballots(true)?.is_empty() {
                 return Err(StorageError::IntentConflictsWithSentVote {
                     question_number: *question_number,
                 });
             }
-            for batch_id in disagreeing_batches(false)? {
+            for ballot_id in disagreeing_ballots(false)? {
                 transaction.execute(
-                    "DELETE FROM vote_batch WHERE batch_id = :batch_id",
-                    named_params! { ":batch_id": batch_id },
+                    "DELETE FROM ballot WHERE ballot_id = :ballot_id",
+                    named_params! { ":ballot_id": ballot_id },
                 )?;
             }
             transaction.execute(
@@ -273,151 +265,132 @@ impl RoundStore<'_> {
         Ok(transaction.commit()?)
     }
 
-    pub(crate) fn batches(&self) -> Result<Vec<StoredBatch>, StorageError> {
+    pub(crate) fn ballots(&self) -> Result<Vec<StoredBallot>, StorageError> {
         let (round_id, account_id) = self.scope();
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT batch_id, stage, refusal FROM vote_batch
-             WHERE round_id = :round_id AND account_id = :account_id ORDER BY batch_id",
+            "SELECT ballot_id, entry_number, question_number, option_index, nullifier, stage, refusal
+             FROM ballot
+             WHERE round_id = :round_id AND account_id = :account_id ORDER BY ballot_id",
         )?;
         let rows = statement.query_map(
             named_params! { ":round_id": round_id, ":account_id": account_id },
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                let choice = Choice {
+                    entry_number: row.get(1)?,
+                    question_number: row.get(2)?,
+                    option_index: row.get(3)?,
+                };
+                Ok((row.get(0)?, choice, row.get(4)?, row.get(5)?, row.get(6)?))
+            },
         )?;
-        let mut batches = Vec::new();
+        let mut ballots = Vec::new();
         for row in rows {
-            let (batch_id, stage, refusal): (i64, i64, Option<i64>) = row?;
-            let mut statement = connection.prepare(
-                "SELECT entry_number, question_number, option_index, nullifier FROM batch_vote
-                 WHERE batch_id = :batch_id ORDER BY place",
-            )?;
-            let votes = statement.query_map(named_params! { ":batch_id": batch_id }, |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get::<_, Vec<u8>>(3)?,
-                ))
-            })?;
-            let mut batch_votes = Vec::new();
-            for vote in votes {
-                let (entry_number, question_number, option_index, nullifier) = vote?;
-                batch_votes.push(BatchVote {
-                    entry_number,
-                    question_number,
-                    option_index,
-                    nullifier: read_field_element(&nullifier)?,
-                });
-            }
-            batches.push(StoredBatch {
-                batch_id,
+            let (ballot_id, choice, nullifier, stage, refusal): (_, _, Vec<u8>, _, Option<i64>) =
+                row?;
+            ballots.push(StoredBallot {
+                ballot_id,
+                choice,
+                nullifier: read_field_element(&nullifier)?,
                 stage: read_stage(stage)?,
                 refusal: refusal.map(read_refusal),
-                votes: batch_votes,
             });
         }
-        Ok(batches)
+        Ok(ballots)
     }
 
-    pub(crate) fn save_proven_batch(
+    pub(crate) fn save_proven_ballot(
         &self,
-        proven_votes: &[u8],
-        votes: &[BatchVote],
-    ) -> Result<i64, StorageError> {
+        proven_ballot: &[u8],
+        choice: Choice,
+        nullifier: pallas::Base,
+    ) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
-        let mut connection = self.db.connection();
-        let transaction = connection.transaction()?;
-        transaction.execute(
-            "INSERT INTO vote_batch (round_id, account_id, stage, proven_votes)
-             VALUES (:round_id, :account_id, :stage, :proven_votes)",
+        self.db.connection().execute(
+            "INSERT INTO ballot (round_id, account_id, entry_number, question_number, option_index,
+                                 nullifier, stage, proven_ballot)
+             VALUES (:round_id, :account_id, :entry_number, :question_number, :option_index,
+                     :nullifier, :stage, :proven_ballot)",
             named_params! {
                 ":round_id": round_id,
                 ":account_id": account_id,
-                ":stage": BatchStage::Proven as i64,
-                ":proven_votes": proven_votes,
+                ":entry_number": choice.entry_number,
+                ":question_number": choice.question_number,
+                ":option_index": choice.option_index,
+                ":nullifier": nullifier.to_repr(),
+                ":stage": BallotStage::Proven as i64,
+                ":proven_ballot": proven_ballot,
             },
         )?;
-        let batch_id = transaction.last_insert_rowid();
-        for (place, vote) in votes.iter().enumerate() {
-            transaction.execute(
-                "INSERT INTO batch_vote (batch_id, place, entry_number, question_number, option_index, nullifier)
-                 VALUES (:batch_id, :place, :entry_number, :question_number, :option_index, :nullifier)",
-                named_params! {
-                    ":batch_id": batch_id,
-                    ":place": place as i64,
-                    ":entry_number": vote.entry_number,
-                    ":question_number": vote.question_number,
-                    ":option_index": vote.option_index,
-                    ":nullifier": vote.nullifier.to_repr(),
-                },
-            )?;
-        }
-        transaction.commit()?;
-        Ok(batch_id)
+        Ok(())
     }
 
-    pub(crate) fn proven_votes(&self, batch_id: i64) -> Result<Option<Vec<u8>>, StorageError> {
-        self.batch_column(batch_id, "proven_votes")
+    pub(crate) fn proven_ballot(&self, ballot_id: i64) -> Result<Option<Vec<u8>>, StorageError> {
+        self.ballot_column(ballot_id, "proven_ballot")
     }
 
-    pub(crate) fn signed_batch(&self, batch_id: i64) -> Result<Option<Vec<u8>>, StorageError> {
-        self.batch_column(batch_id, "signed_batch")
+    pub(crate) fn signed_ballot(&self, ballot_id: i64) -> Result<Option<Vec<u8>>, StorageError> {
+        self.ballot_column(ballot_id, "signed_ballot")
     }
 
-    fn batch_column(&self, batch_id: i64, column: &str) -> Result<Option<Vec<u8>>, StorageError> {
+    fn ballot_column(&self, ballot_id: i64, column: &str) -> Result<Option<Vec<u8>>, StorageError> {
         let (round_id, account_id) = self.scope();
         let bytes: Option<Option<Vec<u8>>> = self
             .db
             .connection()
             .query_row(
                 &format!(
-                    "SELECT {column} FROM vote_batch
-                     WHERE batch_id = :batch_id AND round_id = :round_id AND account_id = :account_id"
+                    "SELECT {column} FROM ballot
+                     WHERE ballot_id = :ballot_id AND round_id = :round_id AND account_id = :account_id"
                 ),
-                named_params! { ":batch_id": batch_id, ":round_id": round_id, ":account_id": account_id },
+                named_params! { ":ballot_id": ballot_id, ":round_id": round_id, ":account_id": account_id },
                 |row| row.get(0),
             )
             .optional()?;
         Ok(bytes.flatten())
     }
 
-    /// Moves a proven batch to signed. Does nothing to a batch that is anywhere else.
-    pub(crate) fn save_signed_batch(
+    /// Moves proven ballots to signed, all or none. Does nothing to a ballot that is anywhere
+    /// else.
+    pub(crate) fn save_signed_ballots(
         &self,
-        batch_id: i64,
-        signed_batch: &[u8],
+        signed_ballots: &[(i64, Vec<u8>)],
     ) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
-        self.db.connection().execute(
-            "UPDATE vote_batch SET stage = :signed, signed_batch = :signed_batch
-             WHERE batch_id = :batch_id AND round_id = :round_id AND account_id = :account_id
-               AND stage = :proven",
-            named_params! {
-                ":signed": BatchStage::Signed as i64,
-                ":signed_batch": signed_batch,
-                ":batch_id": batch_id,
-                ":round_id": round_id,
-                ":account_id": account_id,
-                ":proven": BatchStage::Proven as i64,
-            },
-        )?;
-        Ok(())
+        let mut connection = self.db.connection();
+        let transaction = connection.transaction()?;
+        for (ballot_id, signed_ballot) in signed_ballots {
+            transaction.execute(
+                "UPDATE ballot SET stage = :signed, signed_ballot = :signed_ballot
+                 WHERE ballot_id = :ballot_id AND round_id = :round_id AND account_id = :account_id
+                   AND stage = :proven",
+                named_params! {
+                    ":signed": BallotStage::Signed as i64,
+                    ":signed_ballot": signed_ballot,
+                    ":ballot_id": ballot_id,
+                    ":round_id": round_id,
+                    ":account_id": account_id,
+                    ":proven": BallotStage::Proven as i64,
+                },
+            )?;
+        }
+        Ok(transaction.commit()?)
     }
 
     pub(crate) fn save_stage(
         &self,
-        batch_id: i64,
-        stage: BatchStage,
+        ballot_id: i64,
+        stage: BallotStage,
         refusal: Option<Refusal>,
     ) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
         self.db.connection().execute(
-            "UPDATE vote_batch SET stage = :stage, refusal = :refusal
-             WHERE batch_id = :batch_id AND round_id = :round_id AND account_id = :account_id",
+            "UPDATE ballot SET stage = :stage, refusal = :refusal
+             WHERE ballot_id = :ballot_id AND round_id = :round_id AND account_id = :account_id",
             named_params! {
                 ":stage": stage as i64,
                 ":refusal": refusal.map(write_refusal),
-                ":batch_id": batch_id,
+                ":ballot_id": ballot_id,
                 ":round_id": round_id,
                 ":account_id": account_id,
             },
@@ -451,13 +424,13 @@ fn read_field_element(bytes: &[u8]) -> Result<pallas::Base, StorageError> {
     Option::from(pallas::Base::from_repr(bytes)).ok_or(StorageError::Corrupt)
 }
 
-fn read_stage(stage: i64) -> Result<BatchStage, StorageError> {
+fn read_stage(stage: i64) -> Result<BallotStage, StorageError> {
     Ok(match stage {
-        1 => BatchStage::Proven,
-        2 => BatchStage::Signed,
-        3 => BatchStage::Sending,
-        4 => BatchStage::Counted,
-        5 => BatchStage::Refused,
+        1 => BallotStage::Proven,
+        2 => BallotStage::Signed,
+        3 => BallotStage::Sending,
+        4 => BallotStage::Counted,
+        5 => BallotStage::Refused,
         _ => return Err(StorageError::Corrupt),
     })
 }

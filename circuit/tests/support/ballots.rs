@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use zns_voting_circuit::backend::orchard::primitives::redpallas::{SigningKey, SpendAuth};
 use zns_voting_circuit::{
-    ballot::{message_to_sign, Ballot, BallotBatch, Vote, VoteFields},
+    ballot::{message_to_sign, Ballot, VoteFields},
     name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteVerifyingKey},
     poll::Round,
 };
@@ -27,27 +27,13 @@ pub struct UnsignedVote {
 }
 
 impl UnsignedVote {
-    pub fn sign(&self, message: &[u8; 32]) -> Vote {
-        Vote {
-            fields: self.fields.clone(),
-            proof: self.proof.clone(),
-            signature: sign(&self.signing_key, message),
-        }
-    }
-
-    /// Signed as a vote sent alone.
-    pub fn signed_alone(&self, round: &Round) -> Vote {
-        self.sign(&message_to_sign(
-            round.id(),
-            core::slice::from_ref(&self.fields),
-        ))
-    }
-
-    pub fn into_ballot(self, round: &Round) -> Ballot {
-        let message = message_to_sign(round.id(), core::slice::from_ref(&self.fields));
+    pub fn ballot(&self, round: &Round) -> Ballot {
+        let message = message_to_sign(round.id(), &self.fields);
         Ballot {
             round_id: round.id(),
-            vote: self.sign(&message),
+            fields: self.fields.clone(),
+            proof: self.proof.clone(),
+            signature: sign(&self.signing_key, &message),
         }
     }
 }
@@ -83,18 +69,4 @@ pub fn prove_vote(
             .signing_key
             .randomize(&spend_auth_randomizer(&randomizer)),
     }
-}
-
-pub fn batch_message(round: &Round, votes: &[UnsignedVote]) -> [u8; 32] {
-    let fields: Vec<_> = votes.iter().map(|vote| vote.fields.clone()).collect();
-    message_to_sign(round.id(), &fields)
-}
-
-pub fn sign_together(round: &Round, votes: &[UnsignedVote]) -> Vec<Vote> {
-    let message = batch_message(round, votes);
-    votes.iter().map(|vote| vote.sign(&message)).collect()
-}
-
-pub fn batch(round: &Round, votes: &[UnsignedVote]) -> BallotBatch {
-    BallotBatch::new(round.id(), sign_together(round, votes)).unwrap()
 }

@@ -161,14 +161,12 @@ fn main() {
         let app = open_wallet_app();
 
         // The wallet signs outside the SDK. The spending key never goes in.
-        for batch in app.signing_requests().unwrap() {
-            let signatures: Vec<_> = batch
-                .requests
-                .iter()
-                .map(|request| wallet.sign(request))
-                .collect();
-            app.provide_signatures(batch.batch_id, &signatures).unwrap();
-        }
+        let requests = app.signing_requests().unwrap();
+        let signatures: Vec<_> = requests
+            .iter()
+            .map(|waiting| (waiting.ballot_id, wallet.sign(&waiting.request)))
+            .collect();
+        app.provide_signatures(&signatures).unwrap();
         println!("{}: {:?}", wallet.owner, run(&app));
         drop(app);
         let _ = std::fs::remove_file(&database_file);

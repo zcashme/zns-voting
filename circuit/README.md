@@ -68,12 +68,10 @@ Each question has its own `poll_id`, so an entry has one nullifier per question.
 | Proof | 4,544 |
 | Signature | 64 |
 
-A batch is several votes in one round. Every vote in it signs the same message, which covers the
-round and every vote's question, answer, nullifier and `rk`, so none can be taken out, added or
-moved. A ballot is a batch of one. The signature does not cover the proofs.
+The signature covers everything in the ballot but the proof and itself.
 
-`Ballot::check` and `BallotBatch::check` are the whole check a voting server runs. They return the
-nullifiers, and refusing one the round has already counted is the server's job.
+`Ballot::check` is the whole check a voting server runs. It returns the nullifier, and refusing one
+the round has already counted is the server's job.
 
 ## Size and speed
 
@@ -101,7 +99,7 @@ The times were measured once, on an Apple Silicon laptop.
 - `tests/mutations/circuit.py`: removes each rule and wire in turn. A test must notice every removal.
 - `rounds`, `frozen_round`: a round's limits, its ID and each question's `poll_id`.
   `tests/mutations/round.py` removes each of those rules in turn.
-- `ballots`, `ballot_batches`, `frozen_ballot`: a ballot's bytes, what its signature covers,
+- `ballots`, `frozen_ballot`: a ballot's bytes, what its signature covers,
   and every way of cheating with one. `tests/mutations/ballot.py` removes each of those rules in turn.
 
 **Proofs** (`../lean/`, Lean 4)

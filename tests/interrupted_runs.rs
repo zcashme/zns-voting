@@ -48,19 +48,18 @@ fn killing_the_app_after_every_step_counts_each_vote_once() {
             RoundQuiescence::NeedsSignatures { .. } => {
                 let requests = executor.signing_requests().unwrap();
                 drop(executor);
-                let signatures = alice().sign_all(&requests[0].requests);
-                app.started()
-                    .provide_signatures(requests[0].batch_id, &signatures)
-                    .unwrap();
+                let signatures = alice().sign_all(&requests);
+                app.started().provide_signatures(&signatures).unwrap();
             }
             RoundQuiescence::PassBudgetExhausted => {}
             other => panic!("{other:?}"),
         }
     }
     assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
-    assert_eq!(app.poll.server.received_batch_count(), 1);
+    assert_eq!(app.poll.server.received_ballot_count(), 9);
     assert_eq!(app.poll.server.voter_list_request_count(), 1);
-    assert_eq!(starts, 3);
+    // One start loads the list, nine prove a ballot each, and nine send one each.
+    assert_eq!(starts, 19);
 }
 
 #[test]
@@ -85,21 +84,20 @@ fn a_signature_asked_for_before_a_restart_fits_after_it() {
     drop(executor);
 
     let after = app.started().signing_requests().unwrap();
-    assert_eq!(before[0].batch_id, after[0].batch_id);
-    for (before, after) in before[0].requests.iter().zip(&after[0].requests) {
-        assert_eq!(before.message, after.message);
-        assert_eq!(before.randomizer, after.randomizer);
+    assert_eq!((before.len(), after.len()), (9, 9));
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(before.ballot_id, after.ballot_id);
+        assert_eq!(before.request.message, after.request.message);
+        assert_eq!(before.request.randomizer, after.request.randomizer);
     }
 
     assert!(matches!(
         run(&app.started()).quiescence,
         RoundQuiescence::NeedsSignatures { .. }
     ));
-    assert_eq!(app.started().signing_requests().unwrap().len(), 1);
-    let signatures = alice().sign_all(&before[0].requests);
-    app.started()
-        .provide_signatures(before[0].batch_id, &signatures)
-        .unwrap();
+    assert_eq!(app.started().signing_requests().unwrap().len(), 9);
+    let signatures = alice().sign_all(&before);
+    app.started().provide_signatures(&signatures).unwrap();
     assert!(matches!(
         run(&app.started()).quiescence,
         RoundQuiescence::NoWorkLeft
@@ -107,37 +105,37 @@ fn a_signature_asked_for_before_a_restart_fits_after_it() {
     assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
 }
 
-fn app_with_a_signed_batch() -> App {
+fn app_with_signed_ballots() -> App {
     let app = App::new();
     let executor = app.started();
     executor
         .set_ballot_intents(&choices(&EVERY_QUESTION))
         .unwrap();
     run(&executor);
-    sign_waiting_batches(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
     app
 }
 
 #[test]
 fn a_vote_sent_just_before_the_app_dies_is_not_sent_again() {
-    let app = app_with_a_signed_batch();
+    let app = app_with_signed_ballots();
     app.poll.server.lose_next_reply();
     assert!(matches!(
         run(&app.started()).quiescence,
         RoundQuiescence::ServerUnreachable
     ));
-    assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
+    assert_eq!(app.totals(), [vec![0, 1], vec![0; 3], vec![0; 4]]);
 
     let report = run(&app.started());
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     assert_eq!(report.plan.unwrap().counted_votes, 9);
     assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
-    assert_eq!(app.poll.server.received_batch_count(), 1);
+    assert_eq!(app.poll.server.received_ballot_count(), 9);
 }
 
 #[test]
 fn a_vote_that_never_reached_the_server_is_sent_after_a_restart() {
-    let app = app_with_a_signed_batch();
+    let app = app_with_signed_ballots();
     app.poll.server.set_unreachable(true);
     assert!(matches!(
         run(&app.started()).quiescence,
@@ -147,7 +145,7 @@ fn a_vote_that_never_reached_the_server_is_sent_after_a_restart() {
         run(&app.started()).quiescence,
         RoundQuiescence::ServerUnreachable
     ));
-    assert_eq!(app.poll.server.received_batch_count(), 0);
+    assert_eq!(app.poll.server.received_ballot_count(), 0);
 
     app.poll.server.set_unreachable(false);
     assert!(matches!(
@@ -155,19 +153,19 @@ fn a_vote_that_never_reached_the_server_is_sent_after_a_restart() {
         RoundQuiescence::NoWorkLeft
     ));
     assert_eq!(app.totals(), ALICES_VOTES_COUNTED_ONCE);
-    assert_eq!(app.poll.server.received_batch_count(), 1);
+    assert_eq!(app.poll.server.received_ballot_count(), 9);
 }
 
 #[test]
 fn a_finished_round_stays_finished_after_a_restart() {
-    let app = app_with_a_signed_batch();
+    let app = app_with_signed_ballots();
     run(&app.started());
     for _ in 0..3 {
         let report = run(&app.started());
         assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
         assert_eq!(report.finished_steps, []);
     }
-    assert_eq!(app.poll.server.received_batch_count(), 1);
+    assert_eq!(app.poll.server.received_ballot_count(), 9);
     assert_eq!(app.poll.server.voter_list_request_count(), 1);
 }
 
