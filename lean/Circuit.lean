@@ -2,7 +2,7 @@ import Orchard.Action.AddressIntegrity
 import Orchard.Action.SpendAuthority
 import Orchard.Ecc.WitnessPoint
 import Orchard.Utilities
-import NameVote.Spec
+import Spec
 
 /-!
 The model of `src/name_vote/circuit.rs`, in the same order, and the two facts about it:

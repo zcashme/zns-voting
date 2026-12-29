@@ -1,4 +1,4 @@
-import NameVote.Spec
+import Spec
 
 /-!
 The `voter-list` crate builds the root the spec defines.

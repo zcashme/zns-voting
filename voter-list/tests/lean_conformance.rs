@@ -14,7 +14,7 @@ use zns_voter_list::{
 };
 use zns_voting_circuit::hashes::name_to_field;
 
-const LEAN_FILE: &str = "../lean/NameVote/VoterList.lean";
+const LEAN_FILE: &str = "../lean/VoterList.lean";
 const BLOCK_START: &str = "-- BEGIN numbers from the Rust";
 const BLOCK_END: &str = "-- END numbers from the Rust";
 

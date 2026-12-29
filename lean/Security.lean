@@ -1,4 +1,4 @@
-import NameVote.Spec
+import Spec
 
 /-!
 What valid votes guarantee. Nothing here mentions the circuit.

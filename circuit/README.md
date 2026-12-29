@@ -100,10 +100,10 @@ Measured with `cargo run --example vote` on an Apple Silicon laptop.
 
 | File | Holds |
 |---|---|
-| `NameVote/Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules |
-| `NameVote/Circuit.lean` | The model of `src/name_vote/circuit.rs`, and the two theorems about it |
-| `NameVote/Security.lean` | What valid votes guarantee |
-| `NameVote/VoterList.lean` | The `voter-list` crate builds the root the spec defines, checked on real lists from the Rust |
+| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules |
+| `Circuit.lean` | The model of `src/name_vote/circuit.rs`, and the two theorems about it |
+| `Security.lean` | What valid votes guarantee |
+| `VoterList.lean` | The `voter-list` crate builds the root the spec defines, checked on real lists from the Rust |
 
 | Theorem | Says |
 |---|---|
