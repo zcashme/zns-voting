@@ -106,7 +106,7 @@ The times were measured once, on an Apple Silicon laptop.
 
 | File | Holds |
 |---|---|
-| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules |
+| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules. Also the two rules for encrypted votes, which the circuit does not check yet |
 | `Circuit.lean` | The model of `src/name_vote/circuit.rs`, and the two theorems about it |
 | `Security.lean` | What valid votes guarantee |
 | `VoterList.lean` | The `voter-list` crate builds the root the spec defines, checked on real lists from the Rust |
@@ -119,6 +119,7 @@ The times were measured once, on an Apple Silicon laptop.
 | `same_entry_same_keys` | Every vote for one entry is made with the same keys, so only its owner can vote |
 | `one_nullifier_per_entry` | One entry has one nullifier in a poll |
 | `same_nullifier_same_number_and_poll` | Different numbers or polls never share a nullifier |
+| `ciphertext_hides_one_bit` | One ciphertext encrypts one bit only |
 | `builtRoot_eq_treeRoot` | Hashing only the filled slots gives the root of the full tree |
 
 Each holds unless someone finds a Poseidon collision, an entry that hashes to 0, or two keys
@@ -128,7 +129,8 @@ The proofs are about a Lean model of the circuit, built from zkSecurity's `clean
 of the same gadgets. Limits:
 
 - The model was matched to the Rust by reading both. `Spec.lean` ends with a check that the
-  hashes give the same numbers as the Rust.
+  hashes give the same numbers as the Rust. Its ciphertext is checked against vote-sdk's
+  `elgamal.EncryptWithRandomness`, with small numbers only.
 - `clean-orchard` models `orchard` 0.14, not 0.17, and has no licence. It assumes the size of
   the Pallas curve group and uses `native_decide`.
 - Halo 2 itself, and that proofs reveal nothing, are assumed.
