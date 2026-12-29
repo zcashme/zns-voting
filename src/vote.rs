@@ -11,7 +11,6 @@ use rand::CryptoRng;
 use crate::eligibility::OwnedVoter;
 use zns_voting_circuit::{
     ballot::{message_to_sign, Ballot, BallotBatch, Vote, VoteFields, MAX_BATCH_VOTES},
-    hashes::name_to_field,
     name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteWitness, RandomizedKey, PROOF_SIZE},
     poll::{AnswerError, Round},
 };
@@ -95,7 +94,6 @@ impl ProvenVotes {
             let witness = NameVoteWitness::new(
                 viewing_key.clone(),
                 voter.address,
-                name_to_field(choice.name),
                 voter.path.clone(),
                 randomizer,
             )

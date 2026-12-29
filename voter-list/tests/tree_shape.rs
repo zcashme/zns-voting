@@ -4,7 +4,7 @@ use support::*;
 use zns_voter_list::backend::pasta_curves::pallas;
 use zns_voter_list::{Network, RegistrySnapshot, TooManyVoters, VoterTree, MAX_VOTERS};
 use zns_voting_circuit::{
-    hashes::{name_to_field, voter_entry_hash, voter_tree_parent},
+    hashes::{voter_entry_hash, voter_tree_parent},
     name_vote::{NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VOTER_TREE_DEPTH},
 };
 
@@ -59,7 +59,8 @@ fn the_root_is_the_one_the_definition_gives() {
         let entries: Vec<_> = tree
             .voters()
             .iter()
-            .map(|voter| voter_entry_hash(name_to_field(voter.name()), voter.address()))
+            .zip(0..)
+            .map(|(voter, number)| voter_entry_hash(number, voter.address()))
             .collect();
         assert_eq!(tree.root(), root_by_definition(&entries), "{count} voters");
     }
@@ -70,7 +71,7 @@ fn an_entry_is_the_circuits_hash_of_the_name_and_address() {
     let tree = voter_tree(&[("alice", 1)]);
     assert_eq!(
         tree.voters()[0].entry_hash(),
-        voter_entry_hash(name_to_field("alice"), &orchard_address(1))
+        voter_entry_hash(0, &orchard_address(1))
     );
 }
 
@@ -128,7 +129,6 @@ fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
     let witness = NameVoteWitness::new(
         viewing_key(3),
         orchard_address(3),
-        name_to_field("carol"),
         tree.path("carol").unwrap(),
         randomizer,
     )

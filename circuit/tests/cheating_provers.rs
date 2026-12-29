@@ -9,7 +9,6 @@ use zns_voting_circuit::backend::pasta_curves::{
     group::ff::{Field, PrimeField},
     pallas,
 };
-use zns_voting_circuit::hashes::name_to_field;
 
 fn alices_vote() -> Vote {
     Vote::new(&VoterList::example().witness(&alice(), 0), poll_id("poll"))
@@ -98,22 +97,27 @@ fn points_off_the_curve_and_the_identity_are_refused() {
 }
 
 #[test]
-fn an_unlisted_name_is_refused() {
-    let mut vote = alices_vote();
-    vote.hidden.name = name_to_field("mallory");
-    publish_matching_nullifier(&mut vote);
-    assert_refused(&vote, &[NameIsListed]);
+fn a_number_the_list_did_not_give_is_refused() {
+    // Entries 0 and 1 are both Alice's, at one address. Neither can use the other's number,
+    // Bob's, or one that no entry has.
+    for (position, claimed) in [(0, 1), (1, 0), (0, 2), (0, 999), (0, 1 << 20)] {
+        let witness = VoterList::example().witness(&alice(), position);
+        let mut vote = Vote::new(&witness, poll_id("poll"));
+        vote.hidden.entry_number = pallas::Base::from(claimed);
+        publish_matching_nullifier(&mut vote);
+        assert_refused(&vote, &[EntryIsListed]);
+    }
 }
 
 #[test]
-fn alices_name_with_bobs_address_is_refused() {
+fn alices_number_with_bobs_address_is_refused() {
     let mut vote = bobs_vote();
     let alices = alices_vote().hidden;
-    vote.hidden.name = alices.name;
+    vote.hidden.entry_number = alices.entry_number;
     vote.hidden.is_right_child = alices.is_right_child;
     vote.hidden.siblings = alices.siblings;
     publish_matching_nullifier(&mut vote);
-    assert_refused(&vote, &[NameIsListed]);
+    assert_refused(&vote, &[EntryIsListed]);
 }
 
 #[test]
@@ -121,11 +125,11 @@ fn a_path_with_one_wrong_step_is_refused() {
     for level in 0..20 {
         let mut vote = alices_vote();
         vote.hidden.siblings[level] = pallas::Base::from(5);
-        assert_refused(&vote, &[NameIsListed]);
+        assert_refused(&vote, &[EntryIsListed]);
 
         let mut vote = alices_vote();
         vote.hidden.is_right_child[level] ^= true;
-        assert_refused(&vote, &[NameIsListed]);
+        assert_refused(&vote, &[EntryIsListed]);
     }
 }
 
@@ -133,7 +137,7 @@ fn a_path_with_one_wrong_step_is_refused() {
 fn another_list_is_refused() {
     let mut vote = alices_vote();
     vote.public.root = VoterList::new(&[("bob", bob().address(0))]).root();
-    assert_refused(&vote, &[NameIsListed]);
+    assert_refused(&vote, &[EntryIsListed]);
 }
 
 #[test]
@@ -151,7 +155,7 @@ fn a_vote_moved_to_another_poll_is_refused() {
 }
 
 #[test]
-fn using_up_another_names_vote_is_refused() {
+fn using_up_another_entrys_vote_is_refused() {
     let mut vote = alices_vote();
     vote.public.nullifier = bobs_vote().public.nullifier;
     assert_refused(&vote, &[NullifierIsRight]);
@@ -202,7 +206,7 @@ fn circuit_and_definition_agree_on_random_mixtures() {
         |vote, other| vote.hidden.alpha = other.hidden.alpha,
         |vote, other| vote.hidden.g_d = other.hidden.g_d,
         |vote, other| vote.hidden.pk_d = other.hidden.pk_d,
-        |vote, other| vote.hidden.name = other.hidden.name,
+        |vote, other| vote.hidden.entry_number = other.hidden.entry_number,
         |vote, other| vote.hidden.is_right_child = other.hidden.is_right_child,
         |vote, other| vote.hidden.siblings = other.hidden.siblings,
         |vote, other| vote.public.root = other.public.root,

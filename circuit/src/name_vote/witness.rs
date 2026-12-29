@@ -61,7 +61,6 @@ pub struct NameVoteWitness {
     pub(super) viewing_key: FullViewingKey,
     pub(super) address_scope: Scope,
     pub(super) address: Address,
-    pub(super) name: pallas::Base,
     pub(super) path: VoterTreePath,
     pub(super) randomizer: pallas::Scalar,
 }
@@ -70,7 +69,6 @@ impl NameVoteWitness {
     pub fn new(
         viewing_key: FullViewingKey,
         address: Address,
-        name: pallas::Base,
         path: VoterTreePath,
         randomizer: pallas::Scalar,
     ) -> Result<Self, WitnessError> {
@@ -81,21 +79,26 @@ impl NameVoteWitness {
             viewing_key,
             address_scope,
             address,
-            name,
             path,
             randomizer,
         })
     }
 
+    pub(super) fn entry_number(&self) -> pallas::Base {
+        pallas::Base::from(u64::from(self.path.position()))
+    }
+
     pub fn statement(&self, poll_id: pallas::Base) -> Result<NameVoteStatement, StatementError> {
         let spend_validating_key = SpendValidatingKey::from(self.viewing_key.clone());
         Ok(NameVoteStatement {
-            voter_list_root: self.path.root(voter_entry_hash(self.name, &self.address)),
+            voter_list_root: self
+                .path
+                .root(voter_entry_hash(self.path.position(), &self.address)),
             poll_id,
             nullifier: vote_nullifier(
                 nullifier_key(&self.viewing_key).circuit_value(),
                 poll_id,
-                self.name,
+                self.entry_number(),
             ),
             randomized_key: spend_validating_key
                 .randomize(&spend_auth_randomizer(&self.randomizer))

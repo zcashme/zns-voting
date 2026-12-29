@@ -14,7 +14,7 @@ pub struct HiddenValues {
     pub alpha: pallas::Scalar,
     pub g_d: pallas::Affine,
     pub pk_d: pallas::Affine,
-    pub name: pallas::Base,
+    pub entry_number: pallas::Base,
     pub is_right_child: [bool; 20],
     pub siblings: [pallas::Base; 20],
 }
@@ -41,7 +41,7 @@ impl PublicValues {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Requirement {
     AddressIsMine,
-    NameIsListed,
+    EntryIsListed,
     NullifierIsRight,
     SigningKeyIsMine,
 }
@@ -49,7 +49,7 @@ pub enum Requirement {
 pub fn broken_requirements(hidden: &HiddenValues, public: &PublicValues) -> Vec<Requirement> {
     [
         (Requirement::AddressIsMine, address_is_mine(hidden)),
-        (Requirement::NameIsListed, name_is_listed(hidden, public)),
+        (Requirement::EntryIsListed, entry_is_listed(hidden, public)),
         (
             Requirement::NullifierIsRight,
             nullifier_is_right(hidden, public),
@@ -77,7 +77,7 @@ fn address_is_mine(hidden: &HiddenValues) -> bool {
     hidden.pk_d == (hidden.g_d * ivk).to_affine()
 }
 
-fn name_is_listed(hidden: &HiddenValues, public: &PublicValues) -> bool {
+fn entry_is_listed(hidden: &HiddenValues, public: &PublicValues) -> bool {
     public.root == voter_list_root(hidden)
 }
 
@@ -94,7 +94,7 @@ fn voter_list_root(hidden: &HiddenValues) -> pallas::Base {
     let [g_d_x, g_d_y] = coordinates(hidden.g_d);
     let [pk_d_x, pk_d_y] = coordinates(hidden.pk_d);
     let label = label(VOTER_ENTRY_LABEL);
-    let mut hash = poseidon([label, hidden.name, g_d_x, g_d_y, pk_d_x, pk_d_y]);
+    let mut hash = poseidon([label, hidden.entry_number, g_d_x, g_d_y, pk_d_x, pk_d_y]);
     for (is_right_child, sibling) in hidden.is_right_child.into_iter().zip(hidden.siblings) {
         hash = if is_right_child {
             voter_tree_parent(sibling, hash)
@@ -106,7 +106,12 @@ fn voter_list_root(hidden: &HiddenValues) -> pallas::Base {
 }
 
 fn nullifier(hidden: &HiddenValues, poll_id: pallas::Base) -> pallas::Base {
-    poseidon([label(NULLIFIER_LABEL), hidden.nk, poll_id, hidden.name])
+    poseidon([
+        label(NULLIFIER_LABEL),
+        hidden.nk,
+        poll_id,
+        hidden.entry_number,
+    ])
 }
 
 fn randomized_key(hidden: &HiddenValues) -> pallas::Affine {

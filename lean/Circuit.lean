@@ -22,7 +22,7 @@ namespace EntryHash
 
 def main (entry : Var VoterEntry Fp) : Circuit Fp (Expression Fp) :=
   ConstantLength.circuit 6
-    #v[(voterEntryLabel : Expression Fp), entry.name, entry.diversifiedBase.x,
+    #v[(voterEntryLabel : Expression Fp), entry.number, entry.diversifiedBase.x,
       entry.diversifiedBase.y, entry.transmissionKey.x, entry.transmissionKey.y]
 
 instance inferred : ElaboratedCircuit Fp VoterEntry field main := by
@@ -56,12 +56,12 @@ namespace NullifierHash
 structure Input (F : Type) where
   nk : F
   pollId : F
-  name : F
+  number : F
 deriving ProvableStruct
 
 def main (input : Var Input Fp) : Circuit Fp (Expression Fp) :=
   ConstantLength.circuit 4
-    #v[(nullifierLabel : Expression Fp), input.nk, input.pollId, input.name]
+    #v[(nullifierLabel : Expression Fp), input.nk, input.pollId, input.number]
 
 instance inferred : ElaboratedCircuit Fp Input field main := by
   elaborate_circuit
@@ -78,7 +78,7 @@ instance elaborated : ElaboratedCircuit Fp Input field main where
 def circuit : FormalCircuit Fp Input field where
   main
   elaborated
-  Spec input output := output = nullifier input.nk input.pollId input.name
+  Spec input output := output = nullifier input.nk input.pollId input.number
   soundness := by
     circuit_proof_start [main]
     rw [nullifier_eq]
@@ -270,7 +270,7 @@ structure Input (F : Type) where
   alpha : UnconstrainedNat F
   diversifiedBase : Unconstrained Point F
   transmissionKey : Unconstrained Point F
-  name : Unconstrained field F
+  number : Unconstrained field F
   position : UnconstrainedNat F
   siblings : Unconstrained (fields 20) F
   root : F
@@ -281,7 +281,7 @@ deriving CircuitType
 
 instance : Inhabited (Var Input Fp) :=
   ⟨{ ak := default, nk := default, rivk := default, alpha := default,
-     diversifiedBase := default, transmissionKey := default, name := default,
+     diversifiedBase := default, transmissionKey := default, number := default,
      position := unconstrainedNat (do return 0), siblings := unconstrained (do return default),
      root := default, pollId := default, nullifier := default,
      rk := { x := default, y := default } }⟩
@@ -291,14 +291,14 @@ def main (P : Params) (input : Var Input Fp) : Circuit Fp (Var unit Fp) := do
   let diversifiedBase ← WitnessNonIdentityPoint.circuit input.diversifiedBase
   let transmissionKey ← WitnessNonIdentityPoint.circuit input.transmissionKey
   let nk ← witnessProgram input.nk
-  let name ← witnessProgram input.name
+  let number ← witnessProgram input.number
   let _transmissionKey ← AddressIntegrity.circuit P.commitIvkGenerators P.commitIvkStart
     P.commitIvkStart_onCurve P.commitIvkBlindingBase
     { ak := ak.x, nk, rivk := input.rivk, gDOld := diversifiedBase, pkDOld := transmissionKey }
-  let entry ← EntryHash.circuit { name, diversifiedBase, transmissionKey }
+  let entry ← EntryHash.circuit { number, diversifiedBase, transmissionKey }
   let root ← TreePath.circuit { entry, siblings := input.siblings, position := input.position }
   root === input.root
-  let nullifier ← NullifierHash.circuit { nk, pollId := input.pollId, name }
+  let nullifier ← NullifierHash.circuit { nk, pollId := input.pollId, number }
   nullifier === input.nullifier
   let rk ← SpendAuthority.circuit P.spendAuthBase { akP := ak, alpha := input.alpha }
   rk === input.rk
@@ -317,7 +317,7 @@ theorem soundness (P : Params) :
   obtain ⟨hak, hbase, hkey, haddress, hentry, htree, hroot, hnullifier, hnullifierPublic, hrk,
     hrkPublic⟩ := h_holds
   refine ⟨_, _, ⟨env.get (i₀ + 2 + 2 + 2 + 1), _, _⟩, hak, hbase, hkey, haddress hbase, ?_, ?_, ?_⟩
-  · rw [NameIsListed, ← hentry, ← hroot]
+  · rw [EntryIsListed, ← hentry, ← hroot]
     exact htree
   · exact hnullifierPublic.symm.trans hnullifier
   · obtain ⟨alpha, halpha⟩ := hrk (Or.inl hak)
@@ -332,10 +332,10 @@ structure HonestProver (P : Params) (input : ProverValue Input Fp) (data : Prove
     P.commitIvkBlindingBase
     { ak := input.ak.x, nk := input.nk, rivk := input.rivk, gDOld := input.diversifiedBase,
       pkDOld := input.transmissionKey } data hint
-  name_is_listed : input.root = TreePath.honestHash
-    (VoterEntry.hash ⟨input.name, input.diversifiedBase, input.transmissionKey⟩)
+  entry_is_listed : input.root = TreePath.honestHash
+    (VoterEntry.hash ⟨input.number, input.diversifiedBase, input.transmissionKey⟩)
     input.siblings input.position 20
-  nullifier_is_right : input.nullifier = nullifier input.nk input.pollId input.name
+  nullifier_is_right : input.nullifier = nullifier input.nk input.pollId input.number
   signing_key_is_mine : input.rk =
     ((show ℕ from input.alpha : ℕ) : Fq) • P.spendAuthBase + (show Point Fp from input.ak)
 

@@ -159,7 +159,7 @@ impl Round {
         hash_to_field(ROUND_LABEL, &bytes)
     }
 
-    /// What a vote on this question is tied to. Each question has its own, so a name's votes on
+    /// What a vote on this question is tied to. Each question has its own, so an entry's votes on
     /// two questions have different nullifiers.
     pub fn poll_id(&self, question_number: u32) -> Result<pallas::Base, AnswerError> {
         self.question(question_number)?;

@@ -64,11 +64,10 @@ fn the_order_of_registrations_does_not_change_the_root() {
 }
 
 #[test]
-fn every_part_of_the_snapshot_changes_the_root() {
+fn every_address_and_its_place_change_the_root() {
     let root = voter_tree(&[("alice", 1), ("bob", 2)]).root();
     assert_ne!(root, voter_tree(&[("alice", 1)]).root());
     assert_ne!(root, voter_tree(&[("alice", 1), ("bob", 3)]).root());
-    assert_ne!(root, voter_tree(&[("alice", 1), ("bobby", 2)]).root());
     assert_ne!(root, voter_tree(&[("alice", 2), ("bob", 1)]).root());
 }
 

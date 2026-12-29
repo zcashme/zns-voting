@@ -19,7 +19,7 @@ pub(in crate::name_vote) fn calculate_nullifier(
         shared.nullifier_label.clone(),
         shared.nullifier_deriving_key.clone(),
         shared.public_poll_id.clone(),
-        shared.name.clone(),
+        shared.entry_number.clone(),
     );
     poseidon_hash(config, layouter, inputs)
 }

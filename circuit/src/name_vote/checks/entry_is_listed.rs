@@ -21,7 +21,7 @@ pub(in crate::name_vote) fn calculate_voter_entry(
 ) -> Result<FieldCell, plonk::Error> {
     let inputs = voter_entry_inputs(
         shared.voter_entry_label.clone(),
-        shared.name.clone(),
+        shared.entry_number.clone(),
         coordinate_cells(&shared.diversified_base),
         coordinate_cells(&shared.transmission_key),
     );

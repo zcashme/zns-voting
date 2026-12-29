@@ -13,7 +13,7 @@ CONFIG = "src/name_vote/circuit_config.rs"
 SHARED = "src/name_vote/shared_values.rs"
 STATEMENT = "src/name_vote/statement.rs"
 ADDRESS = "src/name_vote/checks/address_is_mine.rs"
-LISTED = "src/name_vote/checks/name_is_listed.rs"
+LISTED = "src/name_vote/checks/entry_is_listed.rs"
 NULLIFIER = "src/name_vote/checks/nullifier_is_right.rs"
 SIGNING = "src/name_vote/checks/signing_key_is_mine.rs"
 
@@ -100,8 +100,8 @@ CHANGES = {
         "&shared.spend_validating_key", "&unwired", "point"),
     "nk: address has its own": unwired(ADDRESS, "nullifier_deriving_key", "shared.nullifier_deriving_key.clone()"),
     "nk: nullifier has its own": unwired(NULLIFIER, "nullifier_deriving_key", "shared.nullifier_deriving_key.clone()"),
-    "name: entry has its own": unwired(LISTED, "name", "shared.name.clone()"),
-    "name: nullifier has its own": unwired(NULLIFIER, "name", "shared.name.clone()"),
+    "entry number: entry has its own": unwired(LISTED, "entry_number", "shared.entry_number.clone()"),
+    "entry number: nullifier has its own": unwired(NULLIFIER, "entry_number", "shared.entry_number.clone()"),
     "poll ID: nullifier has its own": unwired(NULLIFIER, "public_poll_id", "shared.public_poll_id.clone()"),
     "g_d: address has its own": unwired(ADDRESS, "diversified_base",
         "shared\n        .diversified_base\n", "unwired\n", "point"),

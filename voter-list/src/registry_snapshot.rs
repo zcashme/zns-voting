@@ -6,7 +6,7 @@ use zcash_address::{
     unified::{self, Container, Receiver},
     ConversionError, TryFromAddress, ZcashAddress,
 };
-use zns_voting_circuit::hashes::{name_to_field, voter_entry_hash};
+use zns_voting_circuit::hashes::voter_entry_hash;
 
 pub use zcash_protocol::consensus::NetworkType as Network;
 
@@ -14,11 +14,17 @@ pub const MAX_NAME_LENGTH: usize = 63;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Voter {
+    entry_number: u32,
     name: String,
     address: Address,
 }
 
 impl Voter {
+    /// The voter's place in the sorted list, counted from 0.
+    pub fn entry_number(&self) -> u32 {
+        self.entry_number
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -28,7 +34,7 @@ impl Voter {
     }
 
     pub fn entry_hash(&self) -> pallas::Base {
-        voter_entry_hash(name_to_field(&self.name), &self.address)
+        voter_entry_hash(self.entry_number, &self.address)
     }
 }
 
@@ -67,7 +73,15 @@ impl RegistrySnapshot {
         };
         for (name, orchard_address) in orchard_address_by_name {
             match orchard_address {
-                Some(address) => snapshot.voters.push(Voter { name, address }),
+                Some(address) => {
+                    let entry_number = u32::try_from(snapshot.voters.len())
+                        .expect("no registry holds four billion names");
+                    snapshot.voters.push(Voter {
+                        entry_number,
+                        name,
+                        address,
+                    });
+                }
                 None => snapshot.names_without_orchard_address.push(name),
             }
         }

@@ -60,9 +60,9 @@ CHANGES = {
         Ok(Self(None))""",
         """    fn try_from_tex(_: Network, _: [u8; 20]) -> Converted {
         Err(ConversionError::User(InvalidOrchardPart))""")],
-    "an entry ignores the name": [(SNAPSHOT,
-        "voter_entry_hash(name_to_field(&self.name), &self.address)",
-        "voter_entry_hash(pallas::Base::zero(), &self.address)")],
+    "an entry ignores its number": [(SNAPSHOT,
+        "voter_entry_hash(self.entry_number, &self.address)",
+        "voter_entry_hash(0, &self.address)")],
     "empty subtrees are zero": [(TREE,
         "empty_subtree_by_level[level + 1] = voter_tree_parent(empty_child, empty_child);",
         "empty_subtree_by_level[level + 1] = empty_child;")],

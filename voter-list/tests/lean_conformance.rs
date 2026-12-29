@@ -12,7 +12,6 @@ use zns_voter_list::{
     backend::{diversified_base, transmission_key, transmission_point},
     VoterTree,
 };
-use zns_voting_circuit::hashes::name_to_field;
 
 const LEAN_FILE: &str = "../lean/VoterList.lean";
 const BLOCK_START: &str = "-- BEGIN numbers from the Rust";
@@ -50,8 +49,8 @@ fn lean_voters(tree: &VoterTree) -> String {
     for voter in tree.voters() {
         writeln!(
             voters,
-            "  {{ name := {}\n    diversifiedBase := {}\n    transmissionKey := {} }},",
-            decimal(name_to_field(voter.name())),
+            "  {{ number := {}\n    diversifiedBase := {}\n    transmissionKey := {} }},",
+            voter.entry_number(),
             lean_point(*diversified_base(voter.address())),
             lean_point(*transmission_point(&transmission_key(voter.address()))),
         )

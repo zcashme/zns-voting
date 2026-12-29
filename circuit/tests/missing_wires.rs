@@ -32,7 +32,9 @@ const ONE_VALUE_FROM_BOB: [(&str, HiddenChange); 10] = [
     ("negated g_d", |hidden, _| hidden.g_d = -hidden.g_d),
     ("Bob's pk_d", |hidden, bobs| hidden.pk_d = bobs.pk_d),
     ("negated pk_d", |hidden, _| hidden.pk_d = -hidden.pk_d),
-    ("Bob's name", |hidden, bobs| hidden.name = bobs.name),
+    ("Bob's entry number", |hidden, bobs| {
+        hidden.entry_number = bobs.entry_number
+    }),
     ("Bob's first sibling", |hidden, bobs| {
         hidden.siblings[0] = bobs.siblings[0]
     }),

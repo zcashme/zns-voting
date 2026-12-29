@@ -1,34 +1,42 @@
 # zns-voting-circuit
 
-Proves that a vote comes from the owner of a listed Zcash name, without saying which one.
+Proves that a vote comes from the owner of an entry on the voter list, without saying which one.
+An entry is a number and an Orchard address.
 
 ## What a proof proves
 
 | Requirement | Rule | Without it |
 |---|---|---|
-| The address is mine | `pk_d = [CommitIvk(ak, nk, rivk)] g_d` | Anyone votes with any name |
-| The name is listed | `Poseidon(label, name, g_d, pk_d)` is under `root` | Unlisted names vote |
-| The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, name)` | One name votes many times |
+| The address is mine | `pk_d = [CommitIvk(ak, nk, rivk)] g_d` | Anyone votes with any entry |
+| The entry is listed | `Poseidon(label, number, g_d, pk_d)` is under `root` | Unlisted entries vote |
+| The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, number)` | One entry votes many times |
 | The signing key is mine | `rk = ak + [alpha] G` | A viewing key is enough to vote |
 
 Public: `root`, `poll_id`, `nullifier`, `rk`. Everything else stays hidden.
+
+`number` is the entry's place in the list, counted from 0. It tells apart entries that share an
+address, so each has its own vote. It is part of the entry under `root`, and the circuit uses the
+same value for the nullifier, so a voter can only use a number the list gave them.
 
 `tests/support/requirements.rs` is the same table in plain Rust. The circuit must accept exactly
 what it accepts.
 
 ## What the caller must check
 
-- `root` and `poll_id` are the real ones for this poll.
-- The voter list has no duplicate names. Two entries for one name are two votes.
+- `root` and `poll_id` are the real ones for this poll, and `poll_id` belongs to one `root`. An
+  entry has another number, and so another nullifier, on another list.
+- The voter list is right. Every entry is one vote, and the proof cannot tell whether a voter
+  should have it.
 - The vote is signed under `rk`. The proof does not cover the answers.
 - `nullifier` has not been used before in this poll.
 
 A wallet must pick a fresh random `alpha` for every vote. Reusing one links the votes.
 
-## Names
+## What the letters are called
 
 | Rule | Code |
 |---|---|
+| `number` | `entry_number` |
 | `ak` | `spend_validating_key` |
 | `nk` | `nullifier_deriving_key` |
 | `rivk` | `commit_ivk_randomness` |
@@ -48,7 +56,7 @@ round ID        = hash with label ZNS_Name_Vote_Rd over every field
 poll_id (Q n)   = hash with label ZNS_Name_Vote_Id over (round ID, n)     n starts at 1
 ```
 
-Each question has its own `poll_id`, so a name has one nullifier per question.
+Each question has its own `poll_id`, so an entry has one nullifier per question.
 
 **A ballot** (`ballot`) is one vote on one question: 4,712 bytes.
 
@@ -109,10 +117,10 @@ Measured with `cargo run --example vote` on an Apple Silicon laptop.
 |---|---|
 | `soundness` | The circuit accepts only valid votes |
 | `completeness` | An honest vote is always accepted |
-| `vote_is_listed` | A valid vote's name and address are an entry of the voter list |
+| `vote_is_listed` | A valid vote's number and address are an entry of the voter list |
 | `same_entry_same_keys` | Every vote for one entry is made with the same keys, so only its owner can vote |
-| `one_nullifier_per_name` | One name has one nullifier in a poll |
-| `same_nullifier_same_name_and_poll` | Different names or polls never share a nullifier |
+| `one_nullifier_per_entry` | One entry has one nullifier in a poll |
+| `same_nullifier_same_number_and_poll` | Different numbers or polls never share a nullifier |
 | `builtRoot_eq_treeRoot` | Hashing only the filled slots gives the root of the full tree |
 
 Each holds unless someone finds a Poseidon collision, an entry that hashes to 0, or two keys

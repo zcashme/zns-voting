@@ -5,10 +5,7 @@ use crate::backend::orchard::{
     Address,
 };
 use zns_voter_list::{Voter, VoterTree};
-use zns_voting_circuit::{
-    hashes::{name_to_field, voter_entry_hash},
-    name_vote::VoterTreePath,
-};
+use zns_voting_circuit::{hashes::voter_entry_hash, name_vote::VoterTreePath};
 
 /// One of the wallet's names on a voter list, with what a proof needs. The list can be let go.
 #[derive(Clone, Debug)]
@@ -22,7 +19,7 @@ pub struct OwnedVoter {
 impl OwnedVoter {
     /// The root of the list this voter was found on.
     pub fn voter_list_root(&self) -> crate::backend::pasta_curves::pallas::Base {
-        let entry = voter_entry_hash(name_to_field(&self.name), &self.address);
+        let entry = voter_entry_hash(self.path.position(), &self.address);
         self.path.root(entry)
     }
 }

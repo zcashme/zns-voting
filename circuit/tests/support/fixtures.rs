@@ -11,9 +11,8 @@ use zns_voting_circuit::backend::pasta_curves::{
     pallas,
 };
 pub use zns_voting_circuit::backend::spend_auth_randomizer;
-use zns_voting_circuit::{
-    hashes::name_to_field,
-    name_vote::{NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2},
+use zns_voting_circuit::name_vote::{
+    NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2,
 };
 
 use super::requirements::{HiddenValues, PublicValues};
@@ -141,7 +140,6 @@ impl VoterList {
         NameVoteWitness::new(
             voter.viewing_key.clone(),
             *listed.address(),
-            name_to_field(listed.name()),
             self.path(position),
             randomizer,
         )
@@ -168,7 +166,7 @@ impl Vote {
                 alpha: reveal(circuit.randomizer),
                 g_d: reveal(circuit.diversified_base),
                 pk_d: reveal(circuit.transmission_key),
-                name: reveal(circuit.name),
+                entry_number: reveal(circuit.entry_number),
                 is_right_child: circuit.is_right_child.map(reveal),
                 siblings: circuit.siblings.map(reveal),
             },
@@ -197,7 +195,7 @@ impl Vote {
             randomizer: Value::known(hidden.alpha),
             diversified_base: Value::known(hidden.g_d),
             transmission_key: Value::known(hidden.pk_d),
-            name: Value::known(hidden.name),
+            entry_number: Value::known(hidden.entry_number),
             is_right_child: hidden.is_right_child.map(Value::known),
             siblings: hidden.siblings.map(Value::known),
         }
