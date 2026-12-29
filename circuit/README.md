@@ -85,7 +85,7 @@ nullifiers, and refusing one the round has already counted is the server's job.
 | Checking | about 2 ms |
 | Circuit | 2,048 rows, 7,530 cells |
 
-Measured with `cargo run --example vote` on an Apple Silicon laptop.
+The times were measured once, on an Apple Silicon laptop.
 
 ## What is checked
 
@@ -138,7 +138,6 @@ of the same gadgets. Limits:
 ## Commands
 
 ```
-cargo run --example vote                                      make and check one vote
 cargo test                                                    everything below except the slow parts
 cargo test --test missing_wires -- --ignored                  change each of the 7,530 cells
 python3 tests/mutations/circuit.py                                   break every rule and wire on purpose
