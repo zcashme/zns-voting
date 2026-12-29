@@ -14,10 +14,10 @@ pub trait VotingServer: Send + Sync {
         round_id: pallas::Base,
     ) -> impl Future<Output = Result<Vec<String>, ServerUnreachable>> + Send;
 
-    /// Sends [`BallotBatch::to_bytes`](zns_voting_circuit::ballot::BallotBatch::to_bytes).
-    fn submit_batch(
+    /// Sends [`Ballot::to_bytes`](zns_voting_circuit::ballot::Ballot::to_bytes).
+    fn submit_ballot(
         &self,
-        batch: &[u8],
+        ballot: &[u8],
     ) -> impl Future<Output = Result<Submission, ServerUnreachable>> + Send;
 
     /// Whether the round has counted a vote with this nullifier.
@@ -36,11 +36,11 @@ impl<Server: VotingServer> VotingServer for std::sync::Arc<Server> {
         self.as_ref().voter_list(round_id)
     }
 
-    fn submit_batch(
+    fn submit_ballot(
         &self,
-        batch: &[u8],
+        ballot: &[u8],
     ) -> impl Future<Output = Result<Submission, ServerUnreachable>> + Send {
-        self.as_ref().submit_batch(batch)
+        self.as_ref().submit_ballot(ballot)
     }
 
     fn is_counted(
@@ -63,7 +63,7 @@ pub enum Submission {
 pub enum Refusal {
     UnknownRound,
     RoundEnded,
-    /// A vote in the batch has a nullifier the round has already counted.
+    /// The round has already counted a vote with this nullifier.
     NullifierUsed,
     Invalid,
 }

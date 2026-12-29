@@ -3,11 +3,7 @@ mod support;
 use std::{fs, path::PathBuf};
 
 use support::{ballots::*, fixtures::*, rounds::*};
-use zns_voting_circuit::{
-    ballot::{Ballot, BallotBatch},
-    name_vote::NameVoteWitness,
-    poll::Round,
-};
+use zns_voting_circuit::{ballot::Ballot, name_vote::NameVoteWitness, poll::Round};
 
 fn frozen_file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -49,20 +45,9 @@ fn saved_ballots_from_both_backends_still_count() {
             Ok(alices_nullifier(&voter_list, &round, question_number)),
             "{file}"
         );
-        assert_eq!(ballot.vote.fields.question_number, question_number);
-        assert_eq!(ballot.vote.fields.option_index, option_index);
+        assert_eq!(ballot.fields.question_number, question_number);
+        assert_eq!(ballot.fields.option_index, option_index);
     }
-}
-
-#[test]
-fn a_saved_batch_still_counts() {
-    let (voter_list, round) = poll();
-    let saved = fs::read(frozen_file("alices_batch.bin")).unwrap();
-    let batch = BallotBatch::from_bytes(&saved).unwrap();
-    assert_eq!(batch.to_bytes(), saved);
-    let expected =
-        [1, 2, 3].map(|question_number| alices_nullifier(&voter_list, &round, question_number));
-    assert_eq!(batch.check(&round, verifying_key()), Ok(expected.to_vec()));
 }
 
 #[cfg(feature = "zakura")]
@@ -70,7 +55,7 @@ fn a_saved_batch_still_counts() {
 #[ignore = "overwrites the frozen file"]
 fn rewrite_the_ballot_made_on_zakura() {
     let (voter_list, round) = poll();
-    let ballot = prove_vote(&voter_list, &alice(), 0, &round, 2, 0).into_ballot(&round);
+    let ballot = prove_vote(&voter_list, &alice(), 0, &round, 2, 0).ballot(&round);
     fs::write(
         frozen_file("alices_ballot_made_on_zakura.bin"),
         ballot.to_bytes(),
@@ -80,21 +65,9 @@ fn rewrite_the_ballot_made_on_zakura() {
 
 #[cfg(feature = "lrz")]
 #[test]
-#[ignore = "overwrites the frozen files"]
-fn rewrite_frozen_ballots() {
+#[ignore = "overwrites the frozen file"]
+fn rewrite_the_ballot_made_on_lrz() {
     let (voter_list, round) = poll();
-    let vote = |question_number, option_index| {
-        prove_vote(
-            &voter_list,
-            &alice(),
-            0,
-            &round,
-            question_number,
-            option_index,
-        )
-    };
-    let ballot = vote(1, 1).into_ballot(&round);
+    let ballot = prove_vote(&voter_list, &alice(), 0, &round, 1, 1).ballot(&round);
     fs::write(frozen_file("alices_ballot.bin"), ballot.to_bytes()).unwrap();
-    let batch = batch(&round, &[vote(1, 1), vote(2, 0), vote(3, 3)]);
-    fs::write(frozen_file("alices_batch.bin"), batch.to_bytes()).unwrap();
 }

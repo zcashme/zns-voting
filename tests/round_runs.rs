@@ -11,6 +11,20 @@ use zns_voting::{
     voting_server::Refusal,
 };
 
+/// The steps that prove every entry's answers to the example round's three questions.
+fn proofs(entry_numbers: &[u32]) -> Vec<NextStep> {
+    let mut steps = Vec::new();
+    for question_number in 1..=3 {
+        for &entry_number in entry_numbers {
+            steps.push(NextStep::ProveBallot {
+                entry_number,
+                question_number,
+            });
+        }
+    }
+    steps
+}
+
 #[test]
 fn a_round_runs_from_answers_to_counted_votes() {
     let poll = Poll::new();
@@ -26,11 +40,15 @@ fn a_round_runs_from_answers_to_counted_votes() {
     ));
     assert_eq!(
         report.finished_steps,
-        [NextStep::LoadVoterList, NextStep::ProveVotes]
+        [
+            vec![NextStep::LoadVoterList],
+            proofs(&[ALICE, ALICE2, CAROL])
+        ]
+        .concat()
     );
-    assert_eq!(poll.server.received_batch_count(), 0);
+    assert_eq!(poll.server.received_ballot_count(), 0);
 
-    sign_waiting_batches(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
     let report = run(&executor);
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     let plan = report.plan.unwrap();
@@ -51,13 +69,13 @@ fn a_round_runs_from_answers_to_counted_votes() {
         poll.server.totals(),
         [vec![0, 3], vec![3, 0, 0], vec![0, 0, 0, 3]]
     );
-    assert_eq!(poll.server.received_batch_count(), 1);
+    assert_eq!(poll.server.received_ballot_count(), 9);
 
     assert!(matches!(
         run(&executor).quiescence,
         RoundQuiescence::NoWorkLeft
     ));
-    assert_eq!(poll.server.received_batch_count(), 1);
+    assert_eq!(poll.server.received_ballot_count(), 9);
     assert_eq!(poll.server.voter_list_request_count(), 1);
 }
 
@@ -113,7 +131,7 @@ fn nothing_is_sent_while_a_question_is_open() {
     );
     assert_eq!(report.finished_steps, []);
     assert!(executor.signing_requests().unwrap().is_empty());
-    assert_eq!(poll.server.received_batch_count(), 0);
+    assert_eq!(poll.server.received_ballot_count(), 0);
 }
 
 #[test]
@@ -164,7 +182,7 @@ fn a_voter_list_that_is_not_the_rounds_stops_everything() {
         assert_eq!(plan.voter_list, VoterListState::DoesNotMatchRound);
         assert!(plan.owned_entries.is_empty());
         assert!(executor.signing_requests().unwrap().is_empty());
-        assert_eq!(poll.server.received_batch_count(), 0);
+        assert_eq!(poll.server.received_ballot_count(), 0);
     }
 }
 
@@ -180,10 +198,10 @@ fn nothing_is_proven_or_sent_after_the_round_ends() {
     assert!(executor.signing_requests().unwrap().is_empty());
 
     run(&executor);
-    sign_waiting_batches(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
     let too_late = run_at(&executor, AT_THE_END, RoundDrivePolicy::default());
     assert!(matches!(too_late.quiescence, RoundQuiescence::RoundEnded));
-    assert_eq!(poll.server.received_batch_count(), 0);
+    assert_eq!(poll.server.received_ballot_count(), 0);
 
     assert!(matches!(
         run(&executor).quiescence,
@@ -199,7 +217,7 @@ fn a_vote_the_server_gets_too_late_is_reported_as_the_round_ending() {
         .set_ballot_intents(&choices(&[(1, 1), (2, 0), (3, 3)]))
         .unwrap();
     run(&executor);
-    sign_waiting_batches(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
     poll.server.set_time(AT_THE_END);
     assert!(matches!(
         run(&executor).quiescence,
@@ -230,7 +248,7 @@ fn a_run_stops_when_the_server_does_not_answer_and_carries_on_later() {
     ));
     poll.server.set_unreachable(false);
     run(&executor);
-    sign_waiting_batches(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
 
     poll.server.set_unreachable(true);
     assert!(matches!(
@@ -250,7 +268,7 @@ fn a_run_stops_when_the_server_does_not_answer_and_carries_on_later() {
         poll.server.totals(),
         [vec![0, 3], vec![3, 0, 0], vec![0, 0, 0, 3]]
     );
-    assert_eq!(poll.server.received_batch_count(), 1);
+    assert_eq!(poll.server.received_ballot_count(), 9);
 }
 
 #[test]
@@ -328,27 +346,26 @@ fn every_step_is_reported_as_it_starts_and_finishes() {
         now_seconds: DURING_THE_ROUND,
     };
     block_on(RoundDriver::new(&executor).run(&host, &RunControl::default(), &record));
-    sign_waiting_batches(&executor, &bob());
+    sign_waiting_ballots(&executor, &bob());
     block_on(RoundDriver::new(&executor).run(&host, &RunControl::default(), &record));
-    let batch_id = match events.lock().unwrap()[4] {
-        RoundDriveEvent::StepStarted(NextStep::SubmitBatch { batch_id }) => batch_id,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(
-        *events.lock().unwrap(),
-        [
-            RoundDriveEvent::StepStarted(NextStep::LoadVoterList),
-            RoundDriveEvent::StepFinished(NextStep::LoadVoterList),
-            RoundDriveEvent::StepStarted(NextStep::ProveVotes),
-            RoundDriveEvent::StepFinished(NextStep::ProveVotes),
-            RoundDriveEvent::StepStarted(NextStep::SubmitBatch { batch_id }),
-            RoundDriveEvent::StepFinished(NextStep::SubmitBatch { batch_id }),
-        ]
-    );
+    let submissions = (1..=3).map(|ballot_id| NextStep::SubmitBallot { ballot_id });
+    let expected_steps = [NextStep::LoadVoterList]
+        .into_iter()
+        .chain(proofs(&[BOB]))
+        .chain(submissions);
+    let expected_events: Vec<_> = expected_steps
+        .flat_map(|step| {
+            [
+                RoundDriveEvent::StepStarted(step),
+                RoundDriveEvent::StepFinished(step),
+            ]
+        })
+        .collect();
+    assert_eq!(*events.lock().unwrap(), expected_events);
 }
 
 #[test]
-fn nothing_is_sent_until_every_vote_is_signed() {
+fn a_ballot_is_sent_only_once_it_is_signed() {
     let poll = Poll::new();
     let executor = poll.fresh_executor(&alice());
     executor
@@ -356,44 +373,49 @@ fn nothing_is_sent_until_every_vote_is_signed() {
         .unwrap();
     run(&executor);
     let requests = executor.signing_requests().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].requests.len(), 9);
-    let batch_id = requests[0].batch_id;
+    assert_eq!(requests.len(), 9);
+    let signatures = alice().sign_all(&requests);
 
+    let with_one_of_bobs = [&signatures[..8], &bob().sign_all(&requests[8..])].concat();
     assert!(matches!(
-        run(&executor).quiescence,
-        RoundQuiescence::NeedsSignatures { .. }
+        executor.provide_signatures(&with_one_of_bobs),
+        Err(VotingError::Vote(_))
     ));
-    let signatures = alice().sign_all(&requests[0].requests);
-    for wrong in [&signatures[..8], &bob().sign_all(&requests[0].requests)[..]] {
-        assert!(matches!(
-            executor.provide_signatures(batch_id, wrong),
-            Err(VotingError::Vote(_))
-        ));
-    }
+    let for_no_ballot = [signatures[0], (requests[8].ballot_id + 1, signatures[1].1)];
     assert!(matches!(
-        executor.provide_signatures(batch_id + 1, &signatures),
-        Err(VotingError::NoSuchBatchAwaitingSignatures)
+        executor.provide_signatures(&for_no_ballot),
+        Err(VotingError::NoSuchBallotAwaitingSignature)
     ));
     assert!(matches!(
         run(&executor).quiescence,
-        RoundQuiescence::NeedsSignatures { .. }
+        RoundQuiescence::NeedsSignatures { ref ballots } if ballots.len() == 9
     ));
-    assert_eq!(poll.server.received_batch_count(), 0);
+    assert_eq!(poll.server.received_ballot_count(), 0);
 
-    executor.provide_signatures(batch_id, &signatures).unwrap();
+    executor.provide_signatures(&signatures[..4]).unwrap();
     assert!(matches!(
-        executor.provide_signatures(batch_id, &signatures),
-        Err(VotingError::NoSuchBatchAwaitingSignatures)
+        executor.provide_signatures(&signatures[..4]),
+        Err(VotingError::NoSuchBallotAwaitingSignature)
     ));
+    let report = run(&executor);
+    assert!(matches!(
+        report.quiescence,
+        RoundQuiescence::NeedsSignatures { ref ballots } if ballots.len() == 5
+    ));
+    let plan = report.plan.unwrap();
+    assert_eq!((plan.counted_votes, plan.owed_votes), (4, 5));
+    assert_eq!(poll.server.received_ballot_count(), 4);
+
+    executor.provide_signatures(&signatures[4..]).unwrap();
     assert!(matches!(
         run(&executor).quiescence,
         RoundQuiescence::NoWorkLeft
     ));
+    assert_eq!(poll.server.received_ballot_count(), 9);
 }
 
 #[test]
-fn more_votes_than_one_batch_holds_go_in_several() {
+fn a_wallet_with_many_ballots_needs_no_extra_runs() {
     use zns_voting::poll::{Question, Round, RoundSetup, VoteOption};
     let voter_tree = example_voter_tree();
     let options = || {
@@ -401,7 +423,7 @@ fn more_votes_than_one_batch_holds_go_in_several() {
             .map(|label| VoteOption::new(label, "").unwrap())
             .to_vec()
     };
-    let questions = (0..17).map(|_| Question::new("A question", "", "", options()).unwrap());
+    let questions = (0..23).map(|_| Question::new("A question", "", "", options()).unwrap());
     let setup = RoundSetup {
         voter_list_root: voter_tree.root(),
         ..example_round(&voter_tree).setup().clone()
@@ -409,7 +431,7 @@ fn more_votes_than_one_batch_holds_go_in_several() {
     let round = Round::new(setup, questions.collect()).unwrap();
     let poll = Poll::with_voter_list(round, &example_addresses());
     let executor = poll.fresh_executor(&alice());
-    let every_question: Vec<_> = (1..=17)
+    let every_question: Vec<_> = (1..=23)
         .map(|question_number| (question_number, 1))
         .collect();
     executor
@@ -417,16 +439,11 @@ fn more_votes_than_one_batch_holds_go_in_several() {
         .unwrap();
 
     run(&executor);
-    let vote_counts: Vec<_> = executor
-        .signing_requests()
-        .unwrap()
-        .iter()
-        .map(|batch| batch.requests.len())
-        .collect();
-    assert_eq!(vote_counts, [50, 1]);
-    let report = run_and_sign(&executor, &alice());
+    sign_waiting_ballots(&executor, &alice());
+    let report = run(&executor);
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
-    assert_eq!(poll.server.totals(), vec![vec![0, 3]; 17]);
+    assert_eq!(poll.server.totals(), vec![vec![0, 3]; 23]);
+    assert_eq!(poll.server.received_ballot_count(), 69);
 }
 
 #[test]
@@ -445,11 +462,48 @@ fn a_second_device_is_told_the_entry_has_voted() {
     let report = run_and_sign(&second_device, &bob());
     assert!(matches!(
         report.quiescence,
-        RoundQuiescence::ChainTerminal { ref batches } if batches[0].1 == Refusal::NullifierUsed
+        RoundQuiescence::ChainTerminal { ref ballots }
+            if ballots.len() == 3 && ballots.iter().all(|(_, refusal)| *refusal == Refusal::NullifierUsed)
     ));
     assert_eq!(
         poll.server.totals(),
         [vec![0, 1], vec![1, 0, 0], vec![0, 0, 0, 1]]
+    );
+}
+
+#[test]
+fn a_refused_ballot_does_not_hold_back_the_others() {
+    let poll = Poll::new();
+    let first_device = poll.fresh_executor(&bob());
+    first_device
+        .set_ballot_intents(&[choices(&[(1, 1)]), skips(&[2, 3])].concat())
+        .unwrap();
+    run_and_sign(&first_device, &bob());
+
+    let second_device = poll.fresh_executor(&bob());
+    second_device
+        .set_ballot_intents(&[choices(&[(1, 0), (2, 1)]), skips(&[3])].concat())
+        .unwrap();
+    let report = run_and_sign(&second_device, &bob());
+    assert!(matches!(
+        report.quiescence,
+        RoundQuiescence::ChainTerminal { ref ballots }
+            if matches!(ballots[..], [(_, Refusal::NullifierUsed)])
+    ));
+    assert_eq!(report.plan.unwrap().counted_votes, 1);
+
+    second_device
+        .set_ballot_intents(&choices(&[(3, 2)]))
+        .unwrap();
+    assert!(matches!(
+        run(&second_device).quiescence,
+        RoundQuiescence::NeedsSignatures { ref ballots } if ballots.len() == 1
+    ));
+    sign_waiting_ballots(&second_device, &bob());
+    run(&second_device);
+    assert_eq!(
+        poll.server.totals(),
+        [vec![0, 1], vec![0, 1, 0], vec![0, 0, 1, 0]]
     );
 }
 
@@ -492,6 +546,6 @@ fn an_executor_is_bound_to_one_account_and_one_round() {
     let alices_in_the_later_round = later_poll.executor(database, "first account", &alice());
     let plan = alices_in_the_later_round.plan().unwrap();
     assert_eq!(plan.open_questions, [1, 2, 3]);
-    assert!(plan.batches_awaiting_signatures.is_empty());
-    assert_eq!(alices.plan().unwrap().batches_awaiting_signatures.len(), 1);
+    assert!(plan.ballots_awaiting_signatures.is_empty());
+    assert_eq!(alices.plan().unwrap().ballots_awaiting_signatures.len(), 9);
 }

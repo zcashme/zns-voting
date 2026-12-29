@@ -14,7 +14,7 @@ pub use round_driver::{
     RoundQuiescence, RoundRunReport, RunControl,
 };
 pub use round_executor::{
-    BatchSigningRequest, RoundBinding, RoundExecutor, RoundHostContext, VotingError,
+    BallotSigningRequest, RoundBinding, RoundExecutor, RoundHostContext, VotingError,
 };
 pub use round_plan::{BallotIntent, Decision, NextStep, OwnedEntry, RoundPlan, VoterListState};
 pub use storage::VotingDb;

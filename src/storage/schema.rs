@@ -21,22 +21,18 @@ CREATE TABLE IF NOT EXISTS ballot_intent (
     choice          INTEGER,
     PRIMARY KEY (round_id, account_id, question_number)
 );
-CREATE TABLE IF NOT EXISTS vote_batch (
-    batch_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id     BLOB NOT NULL,
-    account_id   TEXT NOT NULL,
-    stage        INTEGER NOT NULL,
-    refusal      INTEGER,
-    proven_votes BLOB NOT NULL,
-    signed_batch BLOB
-);
-CREATE TABLE IF NOT EXISTS batch_vote (
-    batch_id        INTEGER NOT NULL REFERENCES vote_batch (batch_id) ON DELETE CASCADE,
-    place           INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS ballot (
+    ballot_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id        BLOB NOT NULL,
+    account_id      TEXT NOT NULL,
     entry_number    INTEGER NOT NULL,
     question_number INTEGER NOT NULL,
     option_index    INTEGER NOT NULL,
     nullifier       BLOB NOT NULL,
-    PRIMARY KEY (batch_id, place)
+    stage           INTEGER NOT NULL,
+    refusal         INTEGER,
+    proven_ballot   BLOB NOT NULL,
+    signed_ballot   BLOB,
+    UNIQUE (round_id, account_id, entry_number, question_number)
 );
 ";

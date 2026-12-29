@@ -9,7 +9,7 @@ use std::{
 use zns_voting::{
     poll::Round,
     round_driver::{RoundDrivePolicy, RoundDriver, RoundQuiescence, RoundRunReport, RunControl},
-    round_executor::{RoundBinding, RoundExecutor, RoundHostContext},
+    round_executor::{BallotSigningRequest, RoundBinding, RoundExecutor, RoundHostContext},
     round_plan::{BallotIntent, Decision},
     stand_in_server::StandInServer,
     storage::VotingDb,
@@ -22,6 +22,15 @@ use super::*;
 pub const DURING_THE_ROUND: u64 = 1_700_000_000;
 /// The example round's end time.
 pub const AT_THE_END: u64 = 1_800_000_000;
+
+impl Wallet {
+    /// A signature for each ballot, beside the ballot it is for.
+    pub fn sign_all(&self, requests: &[BallotSigningRequest]) -> Vec<(i64, [u8; 64])> {
+        let sign =
+            |waiting: &BallotSigningRequest| (waiting.ballot_id, self.sign(&waiting.request));
+        requests.iter().map(sign).collect()
+    }
+}
 
 pub type Executor = RoundExecutor<Arc<StandInServer>>;
 
@@ -102,14 +111,10 @@ pub fn run(executor: &Executor) -> RoundRunReport {
     run_at(executor, DURING_THE_ROUND, RoundDrivePolicy::default())
 }
 
-/// Signs every batch that waits for signatures, as the wallet's own signer would.
-pub fn sign_waiting_batches(executor: &Executor, wallet: &Wallet) {
-    for batch in executor.signing_requests().unwrap() {
-        let signatures = wallet.sign_all(&batch.requests);
-        executor
-            .provide_signatures(batch.batch_id, &signatures)
-            .unwrap();
-    }
+/// Signs every ballot that waits for a signature, as the wallet's own signer would.
+pub fn sign_waiting_ballots(executor: &Executor, wallet: &Wallet) {
+    let signatures = wallet.sign_all(&executor.signing_requests().unwrap());
+    executor.provide_signatures(&signatures).unwrap();
 }
 
 /// Runs, signing whenever asked, until the run stops for another reason.
@@ -119,7 +124,7 @@ pub fn run_and_sign(executor: &Executor, wallet: &Wallet) -> RoundRunReport {
         if !matches!(report.quiescence, RoundQuiescence::NeedsSignatures { .. }) {
             return report;
         }
-        sign_waiting_batches(executor, wallet);
+        sign_waiting_ballots(executor, wallet);
     }
 }
 

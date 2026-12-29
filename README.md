@@ -49,8 +49,11 @@ The list's root goes into the round. A vote proves, without showing which entry:
 | The signing key is mine | `rk = ak + [alpha] G` |
 
 The vote's answer is signed under `rk` with the wallet's spending key. An entry has one nullifier
-per question, so a second vote on the same question is refused. Answers to different questions
-have different nullifiers and cannot be linked to each other.
+per question, so a second vote on the same question is refused.
+
+A ballot is one entry's answer to one question, and nothing in two ballots shows that they come from
+the same wallet. How they are sent still can: ballots that arrive together, or from one internet
+address, look related. The SDK does not hide that yet.
 
 [`circuit/README.md`](circuit/README.md) has the details, the sizes and what is proven about it.
 
@@ -111,12 +114,13 @@ should do the same, so that it does not end up with two versions of it.
 1. Open the voting database with `VotingDb::open`. Bind the round, the account's viewing key and
    the voting server to a `RoundExecutor`.
 2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every entry
-   the wallet owns. Nothing is sent while a question has neither. A skip means "not now" and can
+   the wallet owns. Nothing is proven while a question has neither. A skip means "not now" and can
    become a choice later. An answer cannot change once its vote has been handed to the server.
 3. Call `RoundDriver::run`. It plans from saved state, loads the voter list and checks it against
    the round's root, finds the wallet's entries, proves, and returns a `RoundRunReport`.
 4. When the report says `NeedsSignatures`, read `signing_requests`, sign each outside the SDK and
-   hand the signatures to `provide_signatures`. The spending key never enters the SDK. Run again.
+   hand the signatures to `provide_signatures`, each with its ballot's ID. The spending key never
+   enters the SDK. Run again. Each ballot is sent on its own once it is signed.
 5. Read the stop reason. `NoWorkLeft` means every vote was counted. The others say what the wallet
    must do: `NeedsBallot`, `NoEligibleEntries`, `ListDoesNotMatchRound`, `RoundEnded`,
    `ChainTerminal`, `ServerUnreachable`, `Cancelled`.
@@ -132,14 +136,14 @@ show names has to look them up itself.
 ## What a voting server does
 
 `stand_in_server` is a server that runs in memory, for tests and examples. It is also a precise
-description of what a real one must do with a batch:
+description of what a real one must do with a ballot:
 
-1. Decode it with `BallotBatch::from_bytes`.
+1. Decode it with `Ballot::from_bytes`.
 2. Refuse it if the round has ended.
-3. Call `BallotBatch::check` with the round. It checks every answer, signature and proof and
-   returns the nullifiers.
-4. Refuse the whole batch if the round has already counted any of them.
-5. Record the nullifiers and count the answers.
+3. Call `Ballot::check` with the round. It checks the answer, signature and proof and returns the
+   nullifier.
+4. Refuse it if the round has already counted that nullifier.
+5. Record the nullifier and count the answer.
 
 It also hands out the round's voter list. A wallet rebuilds the root from it and refuses to vote
 if it does not match the round. Whether the list matches the registry is for anyone to check, with

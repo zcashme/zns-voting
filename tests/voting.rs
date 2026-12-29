@@ -3,10 +3,10 @@ mod support;
 use support::*;
 use zns_voting::backend::pasta_curves::pallas;
 use zns_voting::{
-    ballot::{Ballot, BallotBatch, BallotError},
+    ballot::{Ballot, BallotError},
     eligibility::owned_voters,
     poll::Round,
-    vote::{Choice, ProvenVotes, VoteError},
+    vote::{Choice, ProvenBallot, VoteError},
     voter_list::VoterTree,
 };
 
@@ -30,31 +30,21 @@ impl Poll {
         Self { voter_tree, round }
     }
 
-    fn prove(&self, wallet: &Wallet, choices: &[Choice]) -> Result<ProvenVotes, VoteError> {
-        ProvenVotes::prove(
+    fn prove(&self, wallet: &Wallet, choice: Choice) -> Result<ProvenBallot, VoteError> {
+        ProvenBallot::prove(
             &wallet.viewing_key(),
             &owned_voters(&wallet.viewing_key(), &self.voter_tree),
             &self.round,
-            choices,
+            choice,
             proving_key(),
             system_rng(),
         )
     }
 
     fn ballot(&self, wallet: &Wallet, choice: Choice) -> Ballot {
-        let proven = self.prove(wallet, &[choice]).unwrap();
-        let signature = wallet.sign(&proven.signing_requests()[0]);
+        let proven = self.prove(wallet, choice).unwrap();
+        let signature = wallet.sign(&proven.signing_request());
         proven.into_ballot(signature).unwrap()
-    }
-
-    fn batch(&self, wallet: &Wallet, choices: &[Choice]) -> BallotBatch {
-        let proven = self.prove(wallet, choices).unwrap();
-        let signatures = wallet.sign_all(&proven.signing_requests());
-        proven.into_batch(&signatures).unwrap()
-    }
-
-    fn refusal(&self, wallet: &Wallet, choices: &[Choice]) -> VoteError {
-        self.prove(wallet, choices).unwrap_err()
     }
 }
 
@@ -70,29 +60,9 @@ fn a_ballot_made_by_the_wallet_counts() {
         let ballot = poll.ballot(&wallet, choice(entry_number, 2, 2));
         let sent = Ballot::from_bytes(&ballot.to_bytes()).unwrap();
         let nullifier = sent.check(&poll.round, verifying_key()).unwrap();
-        assert_eq!(nullifier, ballot.vote.fields.nullifier);
-        assert_eq!(sent.vote.fields.question_number, 2);
-        assert_eq!(sent.vote.fields.option_index, 2);
-    }
-}
-
-#[test]
-fn a_batch_made_by_the_wallet_counts() {
-    let poll = Poll::new();
-    let choices = [
-        choice(ALICE, 1, 1),
-        choice(ALICE, 2, 0),
-        choice(ALICE, 3, 3),
-        choice(ALICE2, 1, 0),
-        choice(CAROL, 1, 1),
-    ];
-    let batch = poll.batch(&alice(), &choices);
-    let sent = BallotBatch::from_bytes(&batch.to_bytes()).unwrap();
-    let nullifiers = sent.check(&poll.round, verifying_key()).unwrap();
-    assert_eq!(nullifiers.len(), 5);
-    for (vote, choice) in sent.votes().iter().zip(choices) {
-        assert_eq!(vote.fields.question_number, choice.question_number);
-        assert_eq!(vote.fields.option_index, choice.option_index);
+        assert_eq!(nullifier, ballot.fields.nullifier);
+        assert_eq!(sent.fields.question_number, 2);
+        assert_eq!(sent.fields.option_index, 2);
     }
 }
 
@@ -104,7 +74,7 @@ fn one_entry_has_one_nullifier_per_question() {
             &alice(),
             choice(entry_number, question_number, option_index),
         );
-        ballot.vote.fields.nullifier
+        ballot.fields.nullifier
     };
     assert_eq!(nullifier(ALICE, 1, 0), nullifier(ALICE, 1, 1));
     assert_ne!(nullifier(ALICE, 1, 0), nullifier(ALICE, 2, 0));
@@ -112,84 +82,62 @@ fn one_entry_has_one_nullifier_per_question() {
 }
 
 #[test]
-fn every_vote_has_a_fresh_mask() {
+fn every_ballot_has_a_fresh_mask() {
     let poll = Poll::new();
-    let same_choice = [choice(ALICE, 1, 1)];
-    let first = poll.prove(&alice(), &same_choice).unwrap();
-    let second = poll.prove(&alice(), &same_choice).unwrap();
-    let together = poll
-        .prove(&alice(), &[choice(ALICE, 1, 1), choice(ALICE, 2, 1)])
-        .unwrap();
-    let requests = [
-        first.signing_requests(),
-        second.signing_requests(),
-        together.signing_requests(),
+    let proven = [
+        choice(ALICE, 1, 1),
+        choice(ALICE, 1, 1),
+        choice(ALICE, 2, 1),
+        choice(ALICE2, 1, 1),
     ]
-    .concat();
-    let mut randomizers: Vec<pallas::Scalar> =
-        requests.iter().map(|request| request.randomizer).collect();
-    randomizers.dedup();
-    assert_eq!(randomizers.len(), 4);
-    for (earlier, randomizer) in randomizers.iter().enumerate() {
-        assert!(!randomizers[..earlier].contains(randomizer));
-    }
-
-    let keys = [&first, &second].map(|proven| {
-        let signature = alice().sign(&proven.signing_requests()[0]);
-        let ballot = proven.clone().into_ballot(signature).unwrap();
-        ballot.vote.fields.randomized_key
+    .map(|choice| poll.prove(&alice(), choice).unwrap());
+    let randomizers: Vec<pallas::Scalar> = proven
+        .iter()
+        .map(|proven| proven.signing_request().randomizer)
+        .collect();
+    let keys = proven.map(|proven| {
+        let signature = alice().sign(&proven.signing_request());
+        let ballot = proven.into_ballot(signature).unwrap();
+        ballot.fields.randomized_key
     });
-    assert_ne!(keys[0], keys[1]);
-}
-
-#[test]
-fn every_vote_sent_together_signs_one_message() {
-    let poll = Poll::new();
-    let proven = poll.prove(
-        &alice(),
-        &[
-            choice(ALICE, 1, 1),
-            choice(ALICE2, 1, 0),
-            choice(ALICE, 2, 2),
-        ],
-    );
-    let requests = proven.unwrap().signing_requests();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[0].message, requests[1].message);
-    assert_eq!(requests[0].message, requests[2].message);
-
-    let alone = poll.prove(&alice(), &[choice(ALICE, 1, 1)]).unwrap();
-    assert_ne!(alone.signing_requests()[0].message, requests[0].message);
+    for later in 0..4 {
+        assert!(!randomizers[..later].contains(&randomizers[later]));
+        assert!(!keys[..later].contains(&keys[later]));
+    }
 }
 
 #[test]
 fn a_wrong_signature_is_caught_in_the_wallet() {
     let poll = Poll::new();
-    let proven = poll
-        .prove(&alice(), &[choice(ALICE, 1, 1), choice(ALICE, 2, 1)])
-        .unwrap();
-    let requests = proven.signing_requests();
-    let signatures = alice().sign_all(&requests);
+    let proven = poll.prove(&alice(), choice(ALICE, 1, 1)).unwrap();
+    let another = poll.prove(&alice(), choice(ALICE, 2, 1)).unwrap();
+    for wrong in [
+        bob().sign(&proven.signing_request()),
+        alice().sign(&another.signing_request()),
+    ] {
+        assert_eq!(
+            proven.clone().into_ballot(wrong).unwrap_err(),
+            VoteError::InvalidSignature
+        );
+    }
+    let signature = alice().sign(&proven.signing_request());
+    proven.into_ballot(signature).unwrap();
+}
 
-    let bobs = bob().sign_all(&requests);
+#[test]
+fn a_proven_ballot_survives_being_written_and_read() {
+    let poll = Poll::new();
+    let proven = poll.prove(&alice(), choice(ALICE, 3, 2)).unwrap();
+    let bytes = proven.to_bytes();
+    let read = ProvenBallot::from_bytes(&bytes).unwrap();
+    assert_eq!(read.to_bytes(), bytes);
+    let signature = alice().sign(&proven.signing_request());
     assert_eq!(
-        proven.clone().into_batch(&bobs).unwrap_err(),
-        VoteError::InvalidSignature
+        read.into_ballot(signature).unwrap(),
+        proven.into_ballot(signature).unwrap()
     );
-    let swapped = [signatures[1], signatures[0]];
-    assert_eq!(
-        proven.clone().into_batch(&swapped).unwrap_err(),
-        VoteError::InvalidSignature
-    );
-    assert_eq!(
-        proven.clone().into_batch(&signatures[..1]).unwrap_err(),
-        VoteError::WrongNumberOfSignatures
-    );
-    assert_eq!(
-        proven.clone().into_ballot(signatures[0]).unwrap_err(),
-        VoteError::NotASingleVote
-    );
-    proven.into_batch(&signatures).unwrap();
+    assert!(ProvenBallot::from_bytes(&bytes[1..]).is_none());
+    assert!(ProvenBallot::from_bytes(&[bytes.as_slice(), &[0]].concat()).is_none());
 }
 
 #[test]
@@ -198,11 +146,11 @@ fn the_wallet_refuses_a_round_made_for_another_list() {
     let mut addresses = example_addresses();
     addresses.push(Wallet::new(9).address(0));
     let another_list = voter_tree(&addresses);
-    let refusal = ProvenVotes::prove(
+    let refusal = ProvenBallot::prove(
         &alice().viewing_key(),
         &owned_voters(&alice().viewing_key(), &another_list),
         &poll.round,
-        &[choice(ALICE, 1, 1)],
+        choice(ALICE, 1, 1),
         proving_key(),
         system_rng(),
     );
@@ -212,32 +160,15 @@ fn the_wallet_refuses_a_round_made_for_another_list() {
 #[test]
 fn the_wallet_refuses_what_the_chain_would_refuse() {
     let poll = Poll::new();
-    let alice = alice();
-    for (choices, refusal) in [
-        (vec![], VoteError::NoChoices),
-        (vec![choice(BOB, 1, 1)], VoteError::EntryNotOwned),
-        (
-            vec![choice(NOT_ON_THE_LIST, 1, 1)],
-            VoteError::EntryNotOwned,
-        ),
-        (vec![choice(ALICE, 0, 0)], VoteError::NoSuchQuestion),
-        (vec![choice(ALICE, 4, 0)], VoteError::NoSuchQuestion),
-        (vec![choice(ALICE, 1, 2)], VoteError::NoSuchOption),
-        (
-            vec![choice(ALICE, 1, 0), choice(ALICE, 1, 1)],
-            VoteError::RepeatedVote,
-        ),
-        (
-            vec![choice(ALICE, 1, 0), choice(ALICE, 2, 9)],
-            VoteError::NoSuchOption,
-        ),
-        (
-            vec![choice(ALICE, 1, 0), choice(BOB, 2, 0)],
-            VoteError::EntryNotOwned,
-        ),
-        (vec![choice(ALICE, 1, 0); 51], VoteError::TooManyChoices),
+    for (choice, refusal) in [
+        (choice(BOB, 1, 1), VoteError::EntryNotOwned),
+        (choice(NOT_ON_THE_LIST, 1, 1), VoteError::EntryNotOwned),
+        (choice(ALICE, 0, 0), VoteError::NoSuchQuestion),
+        (choice(ALICE, 4, 0), VoteError::NoSuchQuestion),
+        (choice(ALICE, 1, 2), VoteError::NoSuchOption),
     ] {
-        assert_eq!(poll.refusal(&alice, &choices), refusal, "{choices:?}");
+        let refused = poll.prove(&alice(), choice).unwrap_err();
+        assert_eq!(refused, refusal, "{choice:?}");
     }
 }
 
@@ -256,43 +187,10 @@ fn a_vote_cannot_be_reused_by_the_chain_for_another_round() {
 #[test]
 fn keys_and_masks_are_not_printed() {
     let poll = Poll::new();
-    let proven = poll.prove(&alice(), &[choice(ALICE, 1, 1)]).unwrap();
-    assert_eq!(format!("{proven:?}"), "ProvenVotes(1 votes, hidden)");
+    let proven = poll.prove(&alice(), choice(ALICE, 1, 1)).unwrap();
+    assert_eq!(format!("{proven:?}"), "ProvenBallot(hidden)");
     assert_eq!(
-        format!("{:?}", proven.signing_requests()[0]),
+        format!("{:?}", proven.signing_request()),
         "SigningRequest(hidden)"
     );
-}
-
-#[test]
-fn fifty_votes_can_be_sent_together() {
-    use zns_voting::poll::{Question, RoundSetup, VoteOption};
-    let voter_tree = example_voter_tree();
-    let options = || {
-        ["Yes", "No"]
-            .map(|label| VoteOption::new(label, "").unwrap())
-            .to_vec()
-    };
-    let questions = (0..50).map(|_| Question::new("A question", "", "", options()).unwrap());
-    let setup = RoundSetup {
-        voter_list_root: voter_tree.root(),
-        ..example_round(&voter_tree).setup().clone()
-    };
-    let round = Round::new(setup, questions.collect()).unwrap();
-    let choices: Vec<_> = (1..=50)
-        .map(|question_number| choice(BOB, question_number, 1))
-        .collect();
-    let owned = owned_voters(&bob().viewing_key(), &voter_tree);
-    let proven = ProvenVotes::prove(
-        &bob().viewing_key(),
-        &owned,
-        &round,
-        &choices,
-        proving_key(),
-        system_rng(),
-    );
-    let proven = proven.unwrap();
-    let signatures = bob().sign_all(&proven.signing_requests());
-    let batch = proven.into_batch(&signatures).unwrap();
-    assert_eq!(batch.check(&round, verifying_key()).unwrap().len(), 50);
 }

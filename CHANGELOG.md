@@ -4,8 +4,8 @@
 
 First version. Not audited.
 
-- `zns-voting-circuit`: the name-vote proof, rounds and their poll IDs, ballots and batches, and
-  the check a voting server runs on them.
+- `zns-voting-circuit`: the name-vote proof, rounds and their poll IDs, ballots, and the
+  check a voting server runs on them. A ballot is one entry's answer to one question.
 - `zns-voter-list`: the voter tree over an ordered list of unified addresses, and its root. An
   entry is told apart by its number, its place in the list. Names are not part of it.
 - `zns-voting`: the wallet SDK. A round session that owns every step from answers to counted

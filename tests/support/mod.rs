@@ -64,10 +64,6 @@ impl Wallet {
             .randomize(&spend_auth_randomizer(&request.randomizer));
         (&signing_key.sign(system_rng(), &request.message)).into()
     }
-
-    pub fn sign_all(&self, requests: &[SigningRequest]) -> Vec<[u8; 64]> {
-        requests.iter().map(|request| self.sign(request)).collect()
-    }
 }
 
 pub fn unified_address(network: Network, receivers: Vec<Receiver>) -> String {

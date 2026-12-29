@@ -17,21 +17,21 @@ pub enum RoundQuiescence {
     NoWorkLeft,
     /// None of the wallet's addresses is on the voter list.
     NoEligibleEntries,
-    /// Nothing is sent until these questions have a choice or a skip.
+    /// Nothing is proven until these questions have a choice or a skip.
     NeedsBallot {
         open_questions: Vec<u32>,
     },
-    /// The wallet signs these batches, hands the signatures over, and runs again.
+    /// The wallet signs these ballots, hands the signatures over, and runs again.
     NeedsSignatures {
-        batches: Vec<i64>,
+        ballots: Vec<i64>,
     },
     /// The server's voter list does not give the round's root. Nothing was proven or sent.
     ListDoesNotMatchRound,
     /// The round is over. Nothing more can be sent.
     RoundEnded,
-    /// The server refused these batches for good.
+    /// The server refused these ballots for good.
     ChainTerminal {
-        batches: Vec<(i64, Refusal)>,
+        ballots: Vec<(i64, Refusal)>,
     },
     /// The server did not answer. Running again later carries on from here.
     ServerUnreachable,
@@ -59,7 +59,9 @@ pub struct RoundDrivePolicy {
 
 impl Default for RoundDrivePolicy {
     fn default() -> Self {
-        Self { max_dispatches: 64 }
+        Self {
+            max_dispatches: 10_000,
+        }
     }
 }
 
@@ -183,18 +185,18 @@ fn quiescence_of(plan: &RoundPlan) -> RoundQuiescence {
     if plan.owned_entries.is_empty() {
         return RoundQuiescence::NoEligibleEntries;
     }
-    if !plan.refused_batches.is_empty() {
-        let round_ended = |(_, refusal): &(i64, Refusal)| *refusal == Refusal::RoundEnded;
-        if plan.refused_batches.iter().all(round_ended) {
-            return RoundQuiescence::RoundEnded;
-        }
-        return RoundQuiescence::ChainTerminal {
-            batches: plan.refused_batches.clone(),
+    let is_round_ended = |(_, refusal): &(i64, Refusal)| *refusal == Refusal::RoundEnded;
+    if !plan.refused_ballots.is_empty() && plan.refused_ballots.iter().all(is_round_ended) {
+        return RoundQuiescence::RoundEnded;
+    }
+    if !plan.ballots_awaiting_signatures.is_empty() {
+        return RoundQuiescence::NeedsSignatures {
+            ballots: plan.ballots_awaiting_signatures.clone(),
         };
     }
-    if !plan.batches_awaiting_signatures.is_empty() {
-        return RoundQuiescence::NeedsSignatures {
-            batches: plan.batches_awaiting_signatures.clone(),
+    if !plan.refused_ballots.is_empty() {
+        return RoundQuiescence::ChainTerminal {
+            ballots: plan.refused_ballots.clone(),
         };
     }
     if !plan.open_questions.is_empty() {

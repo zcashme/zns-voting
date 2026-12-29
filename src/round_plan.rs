@@ -5,8 +5,7 @@ use zns_voting_circuit::poll::Round;
 use crate::{
     backend::orchard::Address,
     eligibility::OwnedVoter,
-    storage::{BatchStage, RoundStore, StorageError, StoredBatch, VoterListStatus},
-    vote::Choice,
+    storage::{BallotStage, RoundStore, StorageError, StoredBallot, VoterListStatus},
     voting_server::Refusal,
 };
 
@@ -31,12 +30,15 @@ pub struct BallotIntent {
 pub enum NextStep {
     /// Fetch the voter list, check it against the round, find the wallet's entries.
     LoadVoterList,
-    /// Prove a vote for every entry and decided question that has none yet.
-    ProveVotes,
-    /// Hand a signed batch to the server.
-    SubmitBatch { batch_id: i64 },
-    /// Find out what became of a batch that was handed over without an answer coming back.
-    ConfirmBatch { batch_id: i64 },
+    /// Prove one entry's answer to one question.
+    ProveBallot {
+        entry_number: u32,
+        question_number: u32,
+    },
+    /// Hand a signed ballot to the server.
+    SubmitBallot { ballot_id: i64 },
+    /// Find out what became of a ballot that was handed over without an answer coming back.
+    ConfirmBallot { ballot_id: i64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,23 +64,19 @@ pub struct RoundPlan {
     pub voter_list: VoterListState,
     /// The wallet's entries on the voter list, in the list's order.
     pub owned_entries: Vec<OwnedEntry>,
-    /// Questions with neither a choice nor a skip. Nothing is sent while any is open.
+    /// Questions with neither a choice nor a skip. Nothing is proven while any is open.
     pub open_questions: Vec<u32>,
-    /// Proven batches the wallet has not signed yet.
-    pub batches_awaiting_signatures: Vec<i64>,
-    /// Batches the server refused for good.
-    pub refused_batches: Vec<(i64, Refusal)>,
+    /// Proven ballots the wallet has not signed yet.
+    pub ballots_awaiting_signatures: Vec<i64>,
+    /// Ballots the server refused for good.
+    pub refused_ballots: Vec<(i64, Refusal)>,
     /// Votes the server has counted.
     pub counted_votes: usize,
     /// Votes decided on that the server has not counted yet.
     pub owed_votes: usize,
 }
 
-/// The plan, and the decided votes that no batch holds yet.
-pub(crate) fn plan_round(
-    store: &RoundStore<'_>,
-    round: &Round,
-) -> Result<(RoundPlan, Vec<Choice>), StorageError> {
+pub(crate) fn plan_round(store: &RoundStore<'_>, round: &Round) -> Result<RoundPlan, StorageError> {
     let voter_list = match store.voter_list_status()? {
         VoterListStatus::NotLoaded => VoterListState::NotLoaded,
         VoterListStatus::Loaded => VoterListState::Loaded,
@@ -94,8 +92,8 @@ pub(crate) fn plan_round(
         voter_list,
         owned_entries: Vec::new(),
         open_questions,
-        batches_awaiting_signatures: Vec::new(),
-        refused_batches: Vec::new(),
+        ballots_awaiting_signatures: Vec::new(),
+        refused_ballots: Vec::new(),
         counted_votes: 0,
         owed_votes: 0,
     };
@@ -105,17 +103,16 @@ pub(crate) fn plan_round(
         VoterListState::Loaded => {
             let owned_voters = store.owned_voters()?;
             plan.owned_entries = owned_voters.iter().map(owned_entry).collect();
-            let batches = store.batches()?;
-            let unproven_votes = unproven_votes(&plan.owned_entries, &intents, &batches);
-            add_batch_work(&mut plan, &batches);
-            plan.owed_votes += unproven_votes.len();
-            if !unproven_votes.is_empty() && plan.open_questions.is_empty() {
-                plan.next_steps.push(NextStep::ProveVotes);
+            let ballots = store.ballots()?;
+            let proofs = missing_proofs(&plan.owned_entries, &intents, &ballots);
+            add_ballot_work(&mut plan, &ballots);
+            plan.owed_votes += proofs.len();
+            if plan.open_questions.is_empty() {
+                plan.next_steps.extend(proofs);
             }
-            return Ok((plan, unproven_votes));
         }
     }
-    Ok((plan, Vec::new()))
+    Ok(plan)
 }
 
 fn owned_entry(voter: &OwnedVoter) -> OwnedEntry {
@@ -125,62 +122,56 @@ fn owned_entry(voter: &OwnedVoter) -> OwnedEntry {
     }
 }
 
-fn add_batch_work(plan: &mut RoundPlan, batches: &[StoredBatch]) {
+fn add_ballot_work(plan: &mut RoundPlan, ballots: &[StoredBallot]) {
     let mut submissions = Vec::new();
-    for batch in batches {
-        let vote_count = batch.votes.len();
-        match batch.stage {
-            BatchStage::Proven => {
-                plan.batches_awaiting_signatures.push(batch.batch_id);
-                plan.owed_votes += vote_count;
+    for ballot in ballots {
+        let ballot_id = ballot.ballot_id;
+        match ballot.stage {
+            BallotStage::Proven => {
+                plan.ballots_awaiting_signatures.push(ballot_id);
+                plan.owed_votes += 1;
             }
-            BatchStage::Signed => {
-                submissions.push(NextStep::SubmitBatch {
-                    batch_id: batch.batch_id,
-                });
-                plan.owed_votes += vote_count;
+            BallotStage::Signed => {
+                submissions.push(NextStep::SubmitBallot { ballot_id });
+                plan.owed_votes += 1;
             }
-            BatchStage::Sending => {
-                plan.next_steps.push(NextStep::ConfirmBatch {
-                    batch_id: batch.batch_id,
-                });
-                plan.owed_votes += vote_count;
+            BallotStage::Sending => {
+                plan.next_steps.push(NextStep::ConfirmBallot { ballot_id });
+                plan.owed_votes += 1;
             }
-            BatchStage::Counted => plan.counted_votes += vote_count,
-            BatchStage::Refused => {
-                let refusal = batch.refusal.unwrap_or(Refusal::Invalid);
-                plan.refused_batches.push((batch.batch_id, refusal));
+            BallotStage::Counted => plan.counted_votes += 1,
+            BallotStage::Refused => {
+                let refusal = ballot.refusal.unwrap_or(Refusal::Invalid);
+                plan.refused_ballots.push((ballot_id, refusal));
             }
         }
     }
     plan.next_steps.extend(submissions);
 }
 
-fn unproven_votes(
+/// A step for every entry and chosen answer that has no ballot yet.
+fn missing_proofs(
     owned_entries: &[OwnedEntry],
     intents: &BTreeMap<u32, Decision>,
-    batches: &[StoredBatch],
-) -> Vec<Choice> {
-    let mut unproven_votes = Vec::new();
-    for (question_number, decision) in intents {
-        let Decision::Choice(option_index) = decision else {
+    ballots: &[StoredBallot],
+) -> Vec<NextStep> {
+    let mut missing_proofs = Vec::new();
+    for (&question_number, decision) in intents {
+        if *decision == Decision::Skipped {
             continue;
-        };
-        for OwnedEntry { entry_number, .. } in owned_entries {
-            let holds_this_vote = |batch: &StoredBatch| {
-                let mut votes = batch.votes.iter();
-                votes.any(|vote| {
-                    vote.entry_number == *entry_number && vote.question_number == *question_number
-                })
+        }
+        for &OwnedEntry { entry_number, .. } in owned_entries {
+            let is_this_vote = |ballot: &StoredBallot| {
+                ballot.choice.entry_number == entry_number
+                    && ballot.choice.question_number == question_number
             };
-            if !batches.iter().any(holds_this_vote) {
-                unproven_votes.push(Choice {
-                    entry_number: *entry_number,
-                    question_number: *question_number,
-                    option_index: *option_index,
+            if !ballots.iter().any(is_this_vote) {
+                missing_proofs.push(NextStep::ProveBallot {
+                    entry_number,
+                    question_number,
                 });
             }
         }
     }
-    unproven_votes
+    missing_proofs
 }
