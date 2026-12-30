@@ -3201,6 +3201,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "voter-list-tool"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zcash_address 0.15.1",
+ "zns-verify",
+ "zns-voter-list",
+]
+
+[[package]]
 name = "voting-circuits"
 version = "0.16.1-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4678,6 +4693,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zns-verify"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c39165a599e5fa107c48da4b3f1cd2eb102c1c51628e71cfd95791cebaab4c42"
+dependencies = [
+ "blake2b_simd",
+ "group",
+ "pasta_curves",
+ "sinsemilla",
+]
 
 [[package]]
 name = "zns-voter-list"
