@@ -83,7 +83,10 @@ structure IsVoterList (voters : List (VoterEntry Fp)) (root : Fp) : Prop where
   numbers_once : (voters.map (·.number)).Nodup
   root_eq : root = treeRoot parent 20 (voterLeaves voters)
 
-/-! ## The four rules -/
+/-! ## The rules
+
+Four say who may vote: the address is mine, the entry is listed, the nullifier is right and the
+signing key is mine. -/
 
 structure Params where
   commitIvkGenerators : Generators
@@ -111,11 +114,8 @@ structure IsVote (P : Params) (root pollId nf : Fp) (rk ak : Point Fp) (nk : Fp)
   nullifier_is_right : nf = nullifier nk pollId entry.number
   signing_key_is_mine : SigningKeyIsMine P ak rk
 
-/-! ## The two rules for encrypted votes
-
-A vote answers one proposal. It has one ciphertext for each option, which encrypts a bit: set if
-the vote is for that option. The Rust circuit checks these rules. The model in `Circuit.lean`
-does not cover them yet. -/
+/-! Two say what a vote holds. A vote answers one proposal. It has one ciphertext for each option,
+which encrypts a bit: set if the vote is for that option. -/
 
 /-- The most options a proposal can have, as in vote-sdk (`MaxVoteOptions`). Every vote has this
 many ciphertexts. The chain counts only the ones that are options of the proposal. -/

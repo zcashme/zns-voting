@@ -138,15 +138,15 @@ The times were measured once, on an Apple Silicon laptop.
 
 | File | Holds |
 |---|---|
-| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules. Also the two rules for encrypted votes, which the model in `Circuit.lean` does not cover yet |
+| `Spec.lean` | What a valid encrypted vote is: the hashes, the voter tree, the four rules for who may vote and the two for what a vote holds |
 | `Circuit.lean` | The model of `src/name_vote/circuit.rs`, and the two theorems about it |
 | `Security.lean` | What valid votes guarantee |
 | `VoterList.lean` | The `voter-list` crate builds the root the spec defines, checked on real lists from the Rust |
 
 | Theorem | Says |
 |---|---|
-| `soundness` | The circuit accepts only valid votes |
-| `completeness` | An honest vote is always accepted |
+| `soundness` | The circuit accepts only valid encrypted votes: each ciphertext encrypts a bit, with randomness that is not zero, and at most one bit is set |
+| `completeness` | An honest encrypted vote is always accepted |
 | `vote_is_listed` | A valid vote's number and address are an entry of the voter list |
 | `same_entry_same_keys` | Every vote for one entry is made with the same keys, so only its owner can vote |
 | `one_nullifier_per_entry` | One entry has one nullifier in a poll |
