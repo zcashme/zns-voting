@@ -4,7 +4,7 @@ use crate::backend::orchard::keys::FullViewingKey;
 use crate::backend::pasta_curves::pallas;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zns_voter_list::{Network, VoterTree};
-use zns_voting_circuit::{name_vote::NameVoteProvingKey, poll::Round};
+use zns_voting_circuit::{elgamal::EaPk, name_vote::NameVoteProvingKey, poll::Round};
 
 use crate::{
     eligibility::{owned_voters, OwnedVoter},
@@ -22,6 +22,9 @@ pub struct RoundBinding {
     pub network: Network,
     /// The round, as the wallet read and authenticated it.
     pub round: Round,
+    /// The key the round's votes are encrypted to. The wallet authenticates it as it does the
+    /// round: a vote encrypted to another key can be read by whoever made that key.
+    pub ea_pk: EaPk,
     pub viewing_key: FullViewingKey,
 }
 
@@ -214,6 +217,7 @@ impl<S: VotingServer> RoundExecutor<S> {
             &self.binding.viewing_key,
             &store.owned_voters()?,
             &self.binding.round,
+            &self.binding.ea_pk,
             choice,
             &self.proving_key,
             UnwrapErr(SysRng),

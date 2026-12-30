@@ -12,7 +12,7 @@ use super::{
     NameVoteCircuit, NameVoteStatement, NameVoteWitness, StatementError, CIRCUIT_SIZE_LOG2,
 };
 
-pub const PROOF_SIZE: usize = 4544;
+pub const PROOF_SIZE: usize = 4608;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameVoteProof([u8; PROOF_SIZE]);

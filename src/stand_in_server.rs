@@ -1,14 +1,29 @@
 //! A voting server that runs in memory, for tests and examples. It does what a chain must do
 //! with a ballot: check it, refuse it after the round's end, refuse a used nullifier, count.
+//!
+//! It counts as vote-sdk does: it adds the ciphertexts of each option and opens only the sums.
+//! Unlike a chain, it holds the whole secret key of the round itself.
 
 use std::{
-    collections::HashMap,
+    collections::HashSet,
     fmt,
     sync::{Mutex, MutexGuard},
 };
 
-use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
-use zns_voting_circuit::{ballot::Ballot, name_vote::NameVoteVerifyingKey, poll::Round};
+use crate::backend::pasta_curves::{
+    group::{
+        ff::{Field, PrimeField},
+        Curve, Group, GroupEncoding,
+    },
+    pallas,
+};
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
+use zns_voting_circuit::{
+    ballot::Ballot,
+    elgamal::{self, Ciphertext, EaPk},
+    name_vote::NameVoteVerifyingKey,
+    poll::Round,
+};
 
 use crate::voting_server::{Refusal, ServerUnreachable, Submission, VotingServer};
 
@@ -16,7 +31,37 @@ pub struct StandInServer {
     round: Round,
     voter_list: Vec<String>,
     verifying_key: NameVoteVerifyingKey,
+    ea_sk: pallas::Scalar,
+    ea_pk: EaPk,
     state: Mutex<State>,
+}
+
+/// The sum of the ciphertexts of one option: an encryption of how many votes it has.
+#[derive(Clone, Copy, Default)]
+struct EncryptedTotal {
+    c1: pallas::Point,
+    c2: pallas::Point,
+}
+
+impl EncryptedTotal {
+    fn add(&mut self, ciphertext: &Ciphertext) {
+        self.c1 += ciphertext.c1();
+        self.c2 += ciphertext.c2();
+    }
+
+    /// The number of votes, which is at most `vote_count`.
+    fn open(&self, ea_sk: &pallas::Scalar, vote_count: u64) -> u64 {
+        let votes_times_generator = self.c2 - self.c1 * ea_sk;
+        let generator = pallas::Point::from(elgamal::generator());
+        let mut multiple = pallas::Point::identity();
+        for votes in 0..=vote_count {
+            if multiple == votes_times_generator {
+                return votes;
+            }
+            multiple += generator;
+        }
+        panic!("every counted ciphertext was proven to encrypt 0 or 1");
+    }
 }
 
 #[derive(Default)]
@@ -24,19 +69,43 @@ struct State {
     now_seconds: u64,
     is_unreachable: bool,
     loses_next_reply: bool,
-    counted_option_by_nullifier: HashMap<[u8; 32], (u32, u32)>,
+    counted_nullifiers: HashSet<[u8; 32]>,
+    /// For each question, the total of each of its options.
+    totals: Vec<Vec<EncryptedTotal>>,
     received_ballot_count: usize,
     voter_list_request_count: usize,
 }
 
 impl StandInServer {
+    /// Makes the round's key.
     pub fn new(round: Round, voter_list: Vec<String>) -> Self {
+        let (ea_sk, ea_pk) = loop {
+            let ea_sk = pallas::Scalar::random(&mut UnwrapErr(SysRng));
+            let point = pallas::Point::from(elgamal::generator()) * ea_sk;
+            if let Ok(ea_pk) = EaPk::from_bytes(point.to_affine().to_bytes()) {
+                break (ea_sk, ea_pk);
+            }
+        };
+        let totals = round.questions().iter();
+        let totals =
+            totals.map(|question| vec![EncryptedTotal::default(); question.options().len()]);
+        let state = State {
+            totals: totals.collect(),
+            ..State::default()
+        };
         Self {
             round,
             voter_list,
             verifying_key: NameVoteVerifyingKey::build(),
-            state: Mutex::default(),
+            ea_sk,
+            ea_pk,
+            state: Mutex::new(state),
         }
+    }
+
+    /// The key the round's votes are encrypted to.
+    pub fn ea_pk(&self) -> EaPk {
+        self.ea_pk
     }
 
     pub fn set_time(&self, now_seconds: u64) {
@@ -60,17 +129,15 @@ impl StandInServer {
         self.state().voter_list_request_count
     }
 
-    /// For each question, how many votes each option has.
+    /// For each question, how many votes each option has. Opens the sums, never a ballot.
     pub fn totals(&self) -> Vec<Vec<u64>> {
-        let questions = self.round.questions();
-        let mut totals: Vec<_> = questions
-            .iter()
-            .map(|question| vec![0; question.options().len()])
-            .collect();
-        for (question_number, option_index) in self.state().counted_option_by_nullifier.values() {
-            totals[*question_number as usize - 1][*option_index as usize] += 1;
-        }
+        let state = self.state();
+        let vote_count = state.counted_nullifiers.len() as u64;
+        let open = |total: &EncryptedTotal| total.open(&self.ea_sk, vote_count);
+        let totals = state.totals.iter();
         totals
+            .map(|options| options.iter().map(open).collect())
+            .collect()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -100,15 +167,18 @@ impl StandInServer {
         if state.now_seconds >= self.round.setup().end_time {
             return Submission::Refused(Refusal::RoundEnded);
         }
-        let Ok(nullifier) = ballot.check(&self.round, &self.verifying_key) else {
+        let Ok(nullifier) = ballot.check(&self.round, &self.ea_pk, &self.verifying_key) else {
             return Submission::Refused(Refusal::Invalid);
         };
         let nullifier = nullifier.to_repr();
-        if state.counted_option_by_nullifier.contains_key(&nullifier) {
+        if !state.counted_nullifiers.insert(nullifier) {
             return Submission::Refused(Refusal::NullifierUsed);
         }
-        let answer = (ballot.fields.question_number, ballot.fields.option_index);
-        state.counted_option_by_nullifier.insert(nullifier, answer);
+        // A question with fewer options than a vote has ciphertexts leaves the last ones out.
+        let totals = &mut state.totals[ballot.fields.question_number as usize - 1];
+        for (total, ciphertext) in totals.iter_mut().zip(&ballot.fields.ciphertexts) {
+            total.add(ciphertext);
+        }
         Submission::Counted
     }
 }
@@ -137,10 +207,7 @@ impl VotingServer for StandInServer {
             return Err(ServerUnreachable);
         }
         let is_this_round = round_id == self.round.id();
-        Ok(is_this_round
-            && state
-                .counted_option_by_nullifier
-                .contains_key(&nullifier.to_repr()))
+        Ok(is_this_round && state.counted_nullifiers.contains(&nullifier.to_repr()))
     }
 }
 

@@ -14,15 +14,17 @@ use crate::backend::{
 
 use super::{
     checks::{
-        calculate_nullifier, calculate_randomized_key, calculate_voter_entry,
-        calculate_voter_list_root, check_address_is_mine,
+        calculate_ciphertexts, calculate_nullifier, calculate_randomized_key,
+        calculate_voter_entry, calculate_voter_list_root, check_address_is_mine,
+        check_at_most_one_bit,
     },
     shared_values::SharedValues,
     statement::public_input_row,
     NameVoteConfig, NameVoteWitness, VOTER_TREE_DEPTH,
 };
+use crate::poll::MAX_OPTIONS;
 
-pub const CIRCUIT_SIZE_LOG2: u32 = 11;
+pub const CIRCUIT_SIZE_LOG2: u32 = 12;
 
 #[derive(Clone, Default)]
 pub struct NameVoteCircuit {
@@ -35,6 +37,10 @@ pub struct NameVoteCircuit {
     pub entry_number: Value<pallas::Base>,
     pub is_right_child: [Value<bool>; VOTER_TREE_DEPTH],
     pub siblings: [Value<pallas::Base>; VOTER_TREE_DEPTH],
+    pub ea_pk: Value<pallas::Affine>,
+    /// One for each option: 1 if the vote is for it, 0 if not.
+    pub bits: [Value<pallas::Base>; MAX_OPTIONS],
+    pub randomness: [Value<pallas::Base>; MAX_OPTIONS],
 }
 
 impl From<&NameVoteWitness> for NameVoteCircuit {
@@ -55,6 +61,15 @@ impl From<&NameVoteWitness> for NameVoteCircuit {
             entry_number: Value::known(witness.entry_number()),
             is_right_child: witness.path.is_right_child().map(Value::known),
             siblings: witness.path.siblings().map(Value::known),
+            ea_pk: Value::known(witness.vote.ea_pk.point()),
+            bits: witness
+                .vote
+                .bits
+                .map(|bit| Value::known(pallas::Base::from(u64::from(bit)))),
+            randomness: witness
+                .vote
+                .randomness
+                .map(|randomness| Value::known(randomness.value())),
         }
     }
 }
@@ -111,13 +126,29 @@ impl plonk::Circuit<pallas::Base> for NameVoteCircuit {
             self.randomizer,
         )?;
 
+        let ciphertexts = calculate_ciphertexts(
+            &config,
+            layouter.namespace(|| "ciphertexts"),
+            &shared,
+            self.randomness,
+        )?;
+        check_at_most_one_bit(&config, layouter.namespace(|| "at most one bit"), &shared)?;
+
         for (calculated, row) in [
             (voter_list_root, public_input_row::VOTER_LIST_ROOT),
             (nullifier, public_input_row::NULLIFIER),
             (randomized_key_x, public_input_row::RANDOMIZED_KEY_X),
             (randomized_key_y, public_input_row::RANDOMIZED_KEY_Y),
+            (shared.ea_pk.inner().x(), public_input_row::EA_PK_X),
+            (shared.ea_pk.inner().y(), public_input_row::EA_PK_Y),
         ] {
             layouter.constrain_instance(calculated.cell(), config.public_inputs, row)?;
+        }
+        for (index, ciphertext) in ciphertexts.iter().enumerate() {
+            for (coordinate, calculated) in ciphertext.iter().enumerate() {
+                let row = public_input_row::CIPHERTEXTS + 4 * index + coordinate;
+                layouter.constrain_instance(calculated.cell(), config.public_inputs, row)?;
+            }
         }
         Ok(())
     }

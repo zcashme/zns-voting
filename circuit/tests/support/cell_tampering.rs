@@ -9,7 +9,9 @@ use zns_voting_circuit::backend::halo2_proofs::{
     },
 };
 use zns_voting_circuit::backend::pasta_curves::{group::ff::Field, pallas};
-use zns_voting_circuit::name_vote::{NameVoteCircuit, NameVoteConfig, CIRCUIT_SIZE_LOG2};
+use zns_voting_circuit::name_vote::{
+    NameVoteCircuit, NameVoteConfig, CIRCUIT_SIZE_LOG2, PUBLIC_INPUT_COUNT,
+};
 
 type CellPosition = (Column<Advice>, usize);
 
@@ -34,7 +36,7 @@ thread_local! {
 
 pub fn record_cells(
     circuit: &NameVoteCircuit,
-    public_inputs: [pallas::Base; 5],
+    public_inputs: [pallas::Base; PUBLIC_INPUT_COUNT],
 ) -> Vec<RecordedCell> {
     INTERCEPTION.set(Interception::default());
     run(circuit, public_inputs);
@@ -43,7 +45,7 @@ pub fn record_cells(
 
 pub fn accepts_with_replacements(
     circuit: &NameVoteCircuit,
-    public_inputs: [pallas::Base; 5],
+    public_inputs: [pallas::Base; PUBLIC_INPUT_COUNT],
     replacements: HashMap<CellPosition, pallas::Base>,
 ) -> bool {
     verify_with_replacements(circuit, public_inputs, replacements).is_ok()
@@ -51,7 +53,7 @@ pub fn accepts_with_replacements(
 
 pub fn broken_rules_with_replacements(
     circuit: &NameVoteCircuit,
-    public_inputs: [pallas::Base; 5],
+    public_inputs: [pallas::Base; PUBLIC_INPUT_COUNT],
     replacements: HashMap<CellPosition, pallas::Base>,
 ) -> Vec<String> {
     let failures = verify_with_replacements(circuit, public_inputs, replacements)
@@ -62,7 +64,7 @@ pub fn broken_rules_with_replacements(
 
 fn verify_with_replacements(
     circuit: &NameVoteCircuit,
-    public_inputs: [pallas::Base; 5],
+    public_inputs: [pallas::Base; PUBLIC_INPUT_COUNT],
     replacements: HashMap<CellPosition, pallas::Base>,
 ) -> Result<(), Vec<VerifyFailure>> {
     INTERCEPTION.set(Interception {
@@ -74,7 +76,10 @@ fn verify_with_replacements(
     result
 }
 
-fn run(circuit: &NameVoteCircuit, public_inputs: [pallas::Base; 5]) -> MockProver<pallas::Base> {
+fn run(
+    circuit: &NameVoteCircuit,
+    public_inputs: [pallas::Base; PUBLIC_INPUT_COUNT],
+) -> MockProver<pallas::Base> {
     let circuit = InterceptedCircuit(circuit.clone());
     MockProver::run(CIRCUIT_SIZE_LOG2, &circuit, vec![public_inputs.to_vec()]).unwrap()
 }

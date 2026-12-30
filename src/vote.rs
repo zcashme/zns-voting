@@ -10,8 +10,9 @@ use rand::CryptoRng;
 
 use crate::eligibility::OwnedVoter;
 use zns_voting_circuit::{
-    ballot::{message_to_sign, Ballot, VoteFields},
-    name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteWitness, RandomizedKey, PROOF_SIZE},
+    ballot::{message_to_sign, Ballot, VoteFields, BALLOT_SIZE},
+    elgamal::EaPk,
+    name_vote::{HiddenVote, NameVoteProof, NameVoteProvingKey, NameVoteWitness},
     poll::{AnswerError, Round},
 };
 
@@ -50,10 +51,14 @@ impl ProvenBallot {
     ///
     /// `owned_voters` come from the list the wallet built itself. Voting is refused if the round
     /// was made for another list.
+    ///
+    /// The answer is encrypted to `ea_pk`, the round's key. The randomness that hides it is not
+    /// kept.
     pub fn prove(
         viewing_key: &FullViewingKey,
         owned_voters: &[OwnedVoter],
         round: &Round,
+        ea_pk: &EaPk,
         choice: Choice,
         proving_key: &NameVoteProvingKey,
         mut rng: impl CryptoRng,
@@ -74,11 +79,14 @@ impl ProvenBallot {
         let voter = owned_voters.iter().find(is_chosen);
         let voter = voter.ok_or(VoteError::EntryNotOwned)?;
         let randomizer = pallas::Scalar::random(&mut rng);
+        let vote = HiddenVote::new(*ea_pk, Some(choice.option_index), &mut rng)
+            .map_err(|_| VoteError::NoSuchOption)?;
         let witness = NameVoteWitness::new(
             viewing_key.clone(),
             voter.address,
             voter.path.clone(),
             randomizer,
+            vote,
         )
         .map_err(|_| VoteError::EntryNotOwned)?;
         let (statement, proof) = proving_key
@@ -88,7 +96,7 @@ impl ProvenBallot {
             round_id: round.id(),
             fields: VoteFields {
                 question_number: choice.question_number,
-                option_index: choice.option_index,
+                ciphertexts: statement.ciphertexts,
                 nullifier: statement.nullifier,
                 randomized_key: statement.randomized_key,
             },
@@ -97,33 +105,36 @@ impl ProvenBallot {
         })
     }
 
-    /// For the wallet's own storage, between proving and signing. Holds the vote's mask.
+    /// For the wallet's own storage, between proving and signing: the ballot with an empty
+    /// signature, then the randomizer of its signing key.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = self.round_id.to_repr().to_vec();
-        bytes.extend(self.fields.question_number.to_le_bytes());
-        bytes.extend(self.fields.option_index.to_le_bytes());
-        bytes.extend(self.fields.nullifier.to_repr());
-        bytes.extend(self.fields.randomized_key.to_bytes());
-        bytes.extend(self.proof.as_bytes());
+        let unsigned = Ballot {
+            round_id: self.round_id,
+            fields: self.fields.clone(),
+            proof: self.proof.clone(),
+            signature: [0; 64],
+        };
+        let mut bytes = unsigned.to_bytes().to_vec();
         bytes.extend(self.randomizer.to_repr());
         bytes
     }
 
     /// Reads what [`Self::to_bytes`] wrote.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let bytes: &[u8; STORED_BALLOT_SIZE] = bytes.try_into().ok()?;
-        let field = |at: usize| -> [u8; 32] { bytes[at..at + 32].try_into().expect("32 bytes") };
-        let number = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+        let (unsigned, randomizer) = bytes.split_last_chunk::<32>()?;
+        let unsigned: &[u8; BALLOT_SIZE] = unsigned.try_into().ok()?;
+        let Ballot {
+            round_id,
+            fields,
+            proof,
+            signature,
+        } = Ballot::from_bytes(unsigned).ok()?;
         Some(Self {
-            round_id: Option::from(pallas::Base::from_repr(field(0)))?,
-            fields: VoteFields {
-                question_number: number(32),
-                option_index: number(36),
-                nullifier: Option::from(pallas::Base::from_repr(field(40)))?,
-                randomized_key: RandomizedKey::from_bytes(field(72)).ok()?,
-            },
-            proof: NameVoteProof::try_from(&bytes[104..104 + PROOF_SIZE]).ok()?,
-            randomizer: Option::from(pallas::Scalar::from_repr(field(104 + PROOF_SIZE)))?,
+            round_id,
+            fields,
+            proof,
+            randomizer: Option::from(pallas::Scalar::from_repr(*randomizer))
+                .filter(|_| signature == [0; 64])?,
         })
     }
 
@@ -153,8 +164,6 @@ impl ProvenBallot {
         })
     }
 }
-
-const STORED_BALLOT_SIZE: usize = 32 + 4 + 4 + 32 + 32 + PROOF_SIZE + 32;
 
 fn answer_error(error: AnswerError) -> VoteError {
     match error {

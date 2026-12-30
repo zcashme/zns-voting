@@ -41,12 +41,16 @@ fn saved_ballots_from_both_backends_still_count() {
         let ballot = Ballot::from_bytes(&saved).unwrap();
         assert_eq!(ballot.to_bytes().as_slice(), saved, "{file}");
         assert_eq!(
-            ballot.check(&round, verifying_key()),
+            ballot.check(&round, &ea_pk(), verifying_key()),
             Ok(alices_nullifier(&voter_list, &round, question_number)),
             "{file}"
         );
         assert_eq!(ballot.fields.question_number, question_number);
-        assert_eq!(ballot.fields.option_index, option_index);
+        assert_eq!(
+            decrypt(&ballot.fields.ciphertexts),
+            bits_of(Some(option_index)),
+            "{file}"
+        );
     }
 }
 

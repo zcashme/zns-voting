@@ -1,9 +1,13 @@
 mod address_is_mine;
+mod at_most_one_bit;
+mod bits_are_encrypted;
 mod entry_is_listed;
 mod nullifier_is_right;
 mod signing_key_is_mine;
 
 pub(super) use address_is_mine::check_address_is_mine;
+pub(super) use at_most_one_bit::check_at_most_one_bit;
+pub(super) use bits_are_encrypted::calculate_ciphertexts;
 pub(super) use entry_is_listed::{calculate_voter_entry, calculate_voter_list_root};
 pub(super) use nullifier_is_right::calculate_nullifier;
 pub(super) use signing_key_is_mine::calculate_randomized_key;

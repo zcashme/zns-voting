@@ -35,6 +35,7 @@ impl Poll {
             &wallet.viewing_key(),
             &owned_voters(&wallet.viewing_key(), &self.voter_tree),
             &self.round,
+            &ea_pk(),
             choice,
             proving_key(),
             system_rng(),
@@ -59,10 +60,10 @@ fn a_ballot_made_by_the_wallet_counts() {
     ] {
         let ballot = poll.ballot(&wallet, choice(entry_number, 2, 2));
         let sent = Ballot::from_bytes(&ballot.to_bytes()).unwrap();
-        let nullifier = sent.check(&poll.round, verifying_key()).unwrap();
+        let nullifier = sent.check(&poll.round, &ea_pk(), verifying_key()).unwrap();
         assert_eq!(nullifier, ballot.fields.nullifier);
         assert_eq!(sent.fields.question_number, 2);
-        assert_eq!(sent.fields.option_index, 2);
+        assert_eq!(decrypted_option(&sent.fields.ciphertexts), Some(2));
     }
 }
 
@@ -150,6 +151,7 @@ fn the_wallet_refuses_a_round_made_for_another_list() {
         &alice().viewing_key(),
         &owned_voters(&alice().viewing_key(), &another_list),
         &poll.round,
+        &ea_pk(),
         choice(ALICE, 1, 1),
         proving_key(),
         system_rng(),
@@ -179,7 +181,7 @@ fn a_vote_cannot_be_reused_by_the_chain_for_another_round() {
     let smaller_list = voter_tree(&example_addresses()[..3]);
     let another_round = example_round(&smaller_list);
     assert_eq!(
-        ballot.check(&another_round, verifying_key()),
+        ballot.check(&another_round, &ea_pk(), verifying_key()),
         Err(BallotError::WrongRound)
     );
 }

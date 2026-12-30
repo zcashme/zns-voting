@@ -1,7 +1,8 @@
 # zns-voting-circuit
 
-Proves that a vote comes from the owner of an entry on the voter list, without saying which one.
-An entry is a number and an Orchard address.
+Proves that a vote comes from the owner of an entry on the voter list, without saying which one,
+and that its encrypted answer is for at most one option, without saying which. An entry is a
+number and an Orchard address.
 
 ## What a proof proves
 
@@ -11,8 +12,19 @@ An entry is a number and an Orchard address.
 | The entry is listed | `Poseidon(label, number, g_d, pk_d)` is under `root` | Unlisted entries vote |
 | The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, number)` | One entry votes many times |
 | The signing key is mine | `rk = ak + [alpha] G` | A viewing key is enough to vote |
+| The bits are encrypted | `c1 = [r] G`, `c2 = [bit] G + [r] ea_pk`, each bit is 0 or 1 and no `r` is 0 | A ciphertext adds any number to a total |
+| At most one bit is set | the eight bits add up to 0 or 1 | One vote counts for several options |
 
-Public: `root`, `poll_id`, `nullifier`, `rk`. Everything else stays hidden.
+Public: `root`, `poll_id`, `nullifier`, `rk`, `ea_pk` and the eight ciphertexts. Everything else
+stays hidden.
+
+A vote has one ciphertext for each option a question can have: an encrypted 1 for the option it
+is for, an encrypted 0 for the others. So every vote looks the same, whatever it is for, and a
+vote for no option skips the question. The server adds the ciphertexts of each option and only
+the sums are opened, as in Valar's vote-sdk. `G` is Orchard's `SpendAuthG`.
+
+The last two rules share no hidden value with the first four. The proof says who may vote and
+what the ciphertexts hold, side by side.
 
 `number` is the entry's place in the list, counted from 0. It tells apart entries that share an
 address, so each has its own vote. It is part of the entry under `root`, and the circuit uses the
@@ -27,10 +39,15 @@ what it accepts.
   entry has another number, and so another nullifier, on another list.
 - The voter list is right. Every entry is one vote, and the proof cannot tell whether a voter
   should have it.
-- The vote is signed under `rk`. The proof does not cover the answers.
+- The vote is signed under `rk`.
+- `ea_pk` is the round's key. A wallet that encrypts to another key shows its answer to whoever
+  made that key.
+- Only the ciphertexts of a question's own options are counted. A question with three options
+  leaves the last five out.
 - `nullifier` has not been used before in this poll.
 
-A wallet must pick a fresh random `alpha` for every vote. Reusing one links the votes.
+A wallet must pick a fresh random `alpha` for every vote. Reusing one links the votes. It must
+pick a fresh random `r` for every ciphertext and keep none: whoever has `r` can read that bit.
 
 ## What the letters are called
 
@@ -43,6 +60,11 @@ A wallet must pick a fresh random `alpha` for every vote. Reusing one links the 
 | `alpha` | `randomizer` |
 | `rk` | `randomized_key` |
 | `g_d`, `pk_d` | `diversified_base`, `transmission_key` |
+| `r` | `randomness` |
+
+The two encryption rules are ported from Valar's `voting-circuits`: `nonzero.rs` is copied, and
+`bits_are_encrypted.rs` follows `prove_elgamal_encryptions` step by step. A vote's bit takes the
+place of their 30-bit amount.
 
 ## Rounds and ballots
 
@@ -58,30 +80,35 @@ poll_id (Q n)   = hash with label ZNS_Name_Vote_Id over (round ID, n)     n star
 
 Each question has its own `poll_id`, so an entry has one nullifier per question.
 
-**A ballot** (`ballot`) is one vote on one question: 4,712 bytes.
+**A ballot** (`ballot`) is one vote on one question: 5,284 bytes.
 
 | Field | Bytes |
 |---|---|
 | Round ID | 32 |
-| Question number, answer | 4 + 4 |
+| Question number | 4 |
+| Ciphertexts | 8 × 64 |
 | Nullifier, `rk` | 32 + 32 |
-| Proof | 4,544 |
+| Proof | 4,608 |
 | Signature | 64 |
+
+A ciphertext is `c1` then `c2`, each a compressed point, as vote-sdk writes one. Neither is the
+identity.
 
 The signature covers everything in the ballot but the proof and itself.
 
-`Ballot::check` is the whole check a voting server runs. It returns the nullifier, and refusing one
-the round has already counted is the server's job.
+`Ballot::check` is the whole check a voting server runs. It takes the round's `ea_pk`, which is
+not part of the round ID: a chain makes the key after it has created the round. It returns the
+nullifier, and refusing one the round has already counted is the server's job.
 
 ## Size and speed
 
 | | |
 |---|---|
-| Proof | 4,544 bytes |
-| Public values | 128 bytes |
-| Proving | about 175 ms |
+| Proof | 4,608 bytes |
+| Public values | 672 bytes |
+| Proving | about 60 ms |
 | Checking | about 2 ms |
-| Circuit | 2,048 rows, 7,530 cells |
+| Circuit | 4,096 rows, 34,772 cells |
 
 The times were measured once, on an Apple Silicon laptop.
 
@@ -91,11 +118,13 @@ The times were measured once, on an Apple Silicon laptop.
 
 - `cheating_provers`: every attack names the requirement that stops it, and the circuit agrees
   with the plain-Rust rules on random mixtures of two votes.
-- `missing_wires`: parts of two votes are never accepted together. The second vote is Bob's, or
+- `missing_wires`: parts of two votes are never accepted together, within the half that says who
+  may vote and within the half that says what the ciphertexts hold. The second vote is Bob's, or
   Alice's own with one hidden value changed, which finds a value that two checks use without a
   wire between them.
 - `proof_encoding`: changed, cut and padded proofs are refused.
-- `frozen_circuit`: the key, the hashes and one saved vote never change by accident.
+- `frozen_circuit`: the key, the hashes, one ciphertext and one saved vote never change by
+  accident.
 - `tests/mutations/circuit.py`: removes each rule and wire in turn. A test must notice every removal.
 - `rounds`, `frozen_round`: a round's limits, its ID and each question's `poll_id`.
   `tests/mutations/round.py` removes each of those rules in turn.
@@ -106,7 +135,7 @@ The times were measured once, on an Apple Silicon laptop.
 
 | File | Holds |
 |---|---|
-| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules. Also the two rules for encrypted votes, which the circuit does not check yet |
+| `Spec.lean` | What a valid vote is: the hashes, the voter tree, the four rules. Also the two rules for encrypted votes, which the model in `Circuit.lean` does not cover yet |
 | `Circuit.lean` | The model of `src/name_vote/circuit.rs`, and the two theorems about it |
 | `Security.lean` | What valid votes guarantee |
 | `VoterList.lean` | The `voter-list` crate builds the root the spec defines, checked on real lists from the Rust |
@@ -139,7 +168,7 @@ of the same gadgets. Limits:
 
 ```
 cargo test                                                    everything below except the slow parts
-cargo test --test missing_wires -- --ignored                  change each of the 7,530 cells
+cargo test --test missing_wires -- --ignored                  change each of the 34,772 cells
 python3 tests/mutations/circuit.py                                   break every rule and wire on purpose
 python3 tests/mutations/round.py                                    break every rule of a round on purpose
 python3 tests/mutations/ballot.py                                 break every rule of a ballot on purpose

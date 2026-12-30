@@ -6,8 +6,8 @@ use zns_voting_circuit::backend::pasta_curves::pallas;
 use zns_voting_circuit::{
     hashes::voter_entry_hash,
     name_vote::{
-        NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VoterTreePath, WitnessError,
-        VOTER_TREE_DEPTH,
+        HiddenVote, NameVoteProvingKey, NameVoteVerifyingKey, NameVoteWitness, VoterTreePath,
+        WitnessError, VOTER_TREE_DEPTH,
     },
 };
 
@@ -41,6 +41,7 @@ fn every_kind_of_position_works() {
             voter.address(0),
             path,
             random_scalar(),
+            hidden_vote(Some(position % 8)),
         )
         .unwrap();
         let vote = Vote::new(&witness, poll_id("poll"));
@@ -113,6 +114,7 @@ fn wallet_is_told_early_about_impossible_votes() {
         alice().address(7),
         voter_list.path(0),
         random_scalar(),
+        hidden_vote(None),
     );
     assert_eq!(
         someone_elses_address.unwrap_err(),
@@ -129,7 +131,42 @@ fn wallet_is_told_early_about_impossible_votes() {
 }
 
 #[test]
+fn ciphertexts_open_to_the_vote_and_to_nothing_else() {
+    for option_index in [None, Some(0), Some(1), Some(5), Some(7)] {
+        let vote = hidden_vote(option_index);
+        assert_eq!(decrypt(&vote.ciphertexts()), bits_of(option_index));
+        let witness =
+            VoterList::example().witness_of_vote(&alice(), 0, random_scalar(), vote.clone());
+        let statement = witness.statement(poll_id("poll")).unwrap();
+        assert_eq!(statement.ciphertexts, vote.ciphertexts());
+        assert_eq!(statement.ea_pk, ea_pk());
+    }
+}
+
+#[test]
+fn two_votes_for_one_option_share_no_ciphertext() {
+    let (first, second) = (hidden_vote(Some(1)), hidden_vote(Some(1)));
+    let mut points = Vec::new();
+    for ciphertext in first.ciphertexts().iter().chain(&second.ciphertexts()) {
+        points.push(ciphertext.to_bytes()[..32].to_vec());
+        points.push(ciphertext.to_bytes()[32..].to_vec());
+    }
+    points.sort_unstable();
+    points.dedup();
+    assert_eq!(points.len(), 32);
+}
+
+#[test]
+fn a_vote_has_no_ciphertext_for_a_ninth_option() {
+    for option_index in [8, 9, u32::MAX] {
+        let refused = HiddenVote::new(ea_pk(), Some(option_index), system_rng());
+        assert_eq!(refused.unwrap_err(), WitnessError::OptionOutsideVote);
+    }
+}
+
+#[test]
 fn hidden_values_are_not_printed() {
     let witness = VoterList::example().witness(&alice(), 0);
     assert_eq!(format!("{witness:?}"), "NameVoteWitness(hidden)");
+    assert_eq!(format!("{:?}", hidden_vote(Some(0))), "HiddenVote(hidden)");
 }

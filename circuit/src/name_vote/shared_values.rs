@@ -7,7 +7,10 @@ use crate::backend::halo2_proofs::{
 use crate::backend::pasta_curves::pallas;
 
 use super::{statement::public_input_row, NameVoteCircuit, NameVoteConfig};
-use crate::hashes::{label_to_field, NULLIFIER_LABEL, VOTER_ENTRY_LABEL};
+use crate::{
+    hashes::{label_to_field, NULLIFIER_LABEL, VOTER_ENTRY_LABEL},
+    poll::MAX_OPTIONS,
+};
 
 pub(super) type FieldCell = AssignedCell<pallas::Base, pallas::Base>;
 
@@ -19,6 +22,9 @@ pub(super) struct SharedValues {
     pub(super) entry_number: FieldCell,
     pub(super) diversified_base: PointCells,
     pub(super) transmission_key: PointCells,
+    pub(super) ea_pk: PointCells,
+    /// One for each option: 1 if the vote is for it.
+    pub(super) bits: [FieldCell; MAX_OPTIONS],
     pub(super) public_poll_id: FieldCell,
     pub(super) voter_entry_label: FieldCell,
     pub(super) nullifier_label: FieldCell,
@@ -42,10 +48,27 @@ impl SharedValues {
             circuit.diversified_base,
         )?;
         let transmission_key = NonIdentityPoint::new(
-            ecc_chip,
+            ecc_chip.clone(),
             layouter.namespace(|| "witness pk_d"),
             circuit.transmission_key,
         )?;
+        let ea_pk = NonIdentityPoint::new(
+            ecc_chip,
+            layouter.namespace(|| "witness ea_pk"),
+            circuit.ea_pk,
+        )?;
+        let mut bits = Vec::with_capacity(MAX_OPTIONS);
+        {
+            let mut layouter = layouter.namespace(|| "witness bits");
+            for (index, bit) in circuit.bits.into_iter().enumerate() {
+                bits.push(assign_free_advice(
+                    layouter.namespace(|| format!("bit {index}")),
+                    config.advice[0],
+                    bit,
+                )?);
+            }
+        }
+        let bits = bits.try_into().expect("one bit for each option");
         let nullifier_deriving_key = assign_free_advice(
             layouter.namespace(|| "witness nk"),
             config.advice[0],
@@ -88,6 +111,8 @@ impl SharedValues {
             entry_number,
             diversified_base,
             transmission_key,
+            ea_pk,
+            bits,
             public_poll_id,
             voter_entry_label,
             nullifier_label,

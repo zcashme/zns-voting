@@ -1,13 +1,19 @@
 use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 
 use super::{Ballot, BallotError, VoteFields, BALLOT_SIZE};
-use crate::name_vote::{NameVoteProof, RandomizedKey, StatementError, PROOF_SIZE};
+use crate::{
+    elgamal::Ciphertext,
+    name_vote::{NameVoteProof, RandomizedKey, StatementError, PROOF_SIZE},
+    poll::MAX_OPTIONS,
+};
 
 impl Ballot {
     pub fn to_bytes(&self) -> [u8; BALLOT_SIZE] {
         let mut bytes = self.round_id.to_repr().to_vec();
         bytes.extend(self.fields.question_number.to_le_bytes());
-        bytes.extend(self.fields.option_index.to_le_bytes());
+        for ciphertext in &self.fields.ciphertexts {
+            bytes.extend(ciphertext.to_bytes());
+        }
         bytes.extend(self.fields.nullifier.to_repr());
         bytes.extend(self.fields.randomized_key.to_bytes());
         bytes.extend(self.proof.as_bytes());
@@ -37,7 +43,7 @@ impl Ballot {
 fn read_fields(unread: &mut &[u8]) -> Result<VoteFields, BallotError> {
     Ok(VoteFields {
         question_number: read_number(unread)?,
-        option_index: read_number(unread)?,
+        ciphertexts: read_ciphertexts(unread)?,
         nullifier: read_field_element(unread)?,
         randomized_key: RandomizedKey::from_bytes(read_array(unread)?).map_err(
             |error| match error {
@@ -46,6 +52,17 @@ fn read_fields(unread: &mut &[u8]) -> Result<VoteFields, BallotError> {
             },
         )?,
     })
+}
+
+fn read_ciphertexts(unread: &mut &[u8]) -> Result<[Ciphertext; MAX_OPTIONS], BallotError> {
+    let mut ciphertexts = Vec::with_capacity(MAX_OPTIONS);
+    for _ in 0..MAX_OPTIONS {
+        let ciphertext = Ciphertext::from_bytes(&read_array(unread)?);
+        ciphertexts.push(ciphertext.map_err(|_| BallotError::InvalidCiphertext)?);
+    }
+    Ok(ciphertexts
+        .try_into()
+        .expect("one ciphertext was read for each option"))
 }
 
 fn read_array<const SIZE: usize>(unread: &mut &[u8]) -> Result<[u8; SIZE], BallotError> {

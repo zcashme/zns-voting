@@ -52,7 +52,8 @@ pub fn prove_vote(
     option_index: u32,
 ) -> UnsignedVote {
     let randomizer = random_scalar();
-    let witness = voter_list.witness_with_randomizer(voter, position, randomizer);
+    let vote = hidden_vote(Some(option_index));
+    let witness = voter_list.witness_of_vote(voter, position, randomizer, vote);
     let poll_id = round.poll_id(question_number).unwrap();
     let (statement, proof) = proving_key()
         .prove(&witness, poll_id, system_rng())
@@ -60,7 +61,7 @@ pub fn prove_vote(
     UnsignedVote {
         fields: VoteFields {
             question_number,
-            option_index,
+            ciphertexts: statement.ciphertexts,
             nullifier: statement.nullifier,
             randomized_key: statement.randomized_key,
         },

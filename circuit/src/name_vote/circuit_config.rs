@@ -1,5 +1,6 @@
 use crate::backend::composition::{
-    CommitIvkChip, CommitIvkConfig, OrchardCommitDomains, OrchardFixedBases, OrchardHashDomains,
+    AddChip, AddConfig, CommitIvkChip, CommitIvkConfig, OrchardCommitDomains, OrchardFixedBases,
+    OrchardHashDomains,
 };
 use crate::backend::halo2_gadgets::{
     ecc::{
@@ -16,6 +17,8 @@ use crate::backend::halo2_gadgets::{
 use crate::backend::halo2_proofs::plonk::{Advice, Column, ConstraintSystem, Instance};
 use crate::backend::pasta_curves::pallas;
 
+use super::nonzero::NonZeroConfig;
+
 #[derive(Clone, Debug)]
 pub struct NameVoteConfig {
     pub(super) public_inputs: Column<Instance>,
@@ -26,6 +29,9 @@ pub struct NameVoteConfig {
         SinsemillaConfig<OrchardHashDomains, OrchardCommitDomains, OrchardFixedBases>,
     ecc: EccConfig<OrchardFixedBases>,
     commit_ivk: CommitIvkConfig,
+    pub(super) nonzero: NonZeroConfig,
+    pub(super) range_check: LookupRangeCheckConfig<pallas::Base, 10>,
+    add: AddConfig,
 }
 
 impl NameVoteConfig {
@@ -71,6 +77,9 @@ impl NameVoteConfig {
             ),
             commit_ivk: CommitIvkChip::configure(meta, advice),
             swap: CondSwapChip::configure(meta, [a0, a1, a2, a3, a4]),
+            nonzero: NonZeroConfig::configure(meta, [a0, a1]),
+            add: AddChip::configure(meta, a7, a8, a6),
+            range_check,
         }
     }
 
@@ -82,6 +91,10 @@ impl NameVoteConfig {
         &self,
     ) -> SinsemillaChip<OrchardHashDomains, OrchardCommitDomains, OrchardFixedBases> {
         SinsemillaChip::construct(self.sinsemilla.clone())
+    }
+
+    pub(super) fn add_chip(&self) -> AddChip {
+        AddChip::construct(self.add.clone())
     }
 
     pub(super) fn commit_ivk_chip(&self) -> CommitIvkChip {

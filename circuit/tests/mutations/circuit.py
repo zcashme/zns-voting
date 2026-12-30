@@ -16,6 +16,8 @@ ADDRESS = "src/name_vote/checks/address_is_mine.rs"
 LISTED = "src/name_vote/checks/entry_is_listed.rs"
 NULLIFIER = "src/name_vote/checks/nullifier_is_right.rs"
 SIGNING = "src/name_vote/checks/signing_key_is_mine.rs"
+ENCRYPTED = "src/name_vote/checks/bits_are_encrypted.rs"
+ONE_BIT = "src/name_vote/checks/at_most_one_bit.rs"
 
 SECTIONS = {ADDRESS: "address is mine", LISTED: "voter entry", NULLIFIER: "nullifier", SIGNING: "randomized key"}
 START = ") -> Result<"
@@ -72,6 +74,15 @@ def not_public(row, value):
     return [(CIRCUIT, line, ""), (CIRCUIT, "        Ok(())\n", f"        let _ = ({value}, public_input_row::{row});\n        Ok(())\n")]
 
 
+UNWIRED_R = '''        let unwired = assign_free_advice(
+            layouter.namespace(|| "unwired"),
+            config.advice[0],
+            r.value().copied(),
+        )?;
+        let c1 = generator
+            .clone()
+            .mul(layouter.namespace(|| format!("[r {index}] G")), unwired)?;'''
+
 POLL = '''region.assign_advice_from_instance(
                         || "poll ID",
                         config.public_inputs,
@@ -126,6 +137,59 @@ CHANGES = {
         )?;
 ''')],
     "identity signing key is allowed": [(STATEMENT, "if key.is_identity() {", "if false {")],
+    "r can be zero": [(ENCRYPTED, """        config.nonzero.constrain_nonzero(
+            layouter.namespace(|| format!("r {index} is not zero")),
+            "El Gamal randomness != 0",
+            &r,
+        )?;
+""", "")],
+    "a bit can be any number": [(ENCRYPTED, """        config.range_check.copy_short_check(
+            layouter.namespace(|| format!("bit {index} is 0 or 1")),
+            bit.clone(),
+            1,
+        )?;
+""", "")],
+    "the bits can add up to anything": [(ONE_BIT, """    config
+        .range_check
+        .copy_short_check(layouter.namespace(|| "the sum is 0 or 1"), sum, 1)""", "    let _ = sum;\n    Ok(())")],
+    "only the first bit is added": [(ONE_BIT, "    for (step, bit) in rest.iter().enumerate() {",
+                                     "    for (step, bit) in rest.iter().take(0).enumerate() {")],
+    "c2 leaves the bit out": [(ENCRYPTED, "            c2.inner().x(),\n            c2.inner().y(),",
+                               "            mask.inner().x(),\n            mask.inner().y(),")],
+    "ea_pk.x is not public": not_public("EA_PK_X", "shared.ea_pk.inner().x()"),
+    "ea_pk.y is not public": not_public("EA_PK_Y", "shared.ea_pk.inner().y()"),
+    "ciphertexts are not public": [(CIRCUIT,
+        "                layouter.constrain_instance(calculated.cell(), config.public_inputs, row)?;\n            }\n        }\n",
+        "                let _ = (calculated, row);\n            }\n        }\n")],
+    "r: c1 has its own": [(ENCRYPTED, '''        let c1 = generator
+            .clone()
+            .mul(layouter.namespace(|| format!("[r {index}] G")), r.clone())?;''', UNWIRED_R)],
+    "bit: the encrypted one is not the checked one": [(ENCRYPTED, """        let bit_point = generator.clone().mul(
+            layouter.namespace(|| format!("[bit {index}] G")),
+            bit.clone(),
+        )?;""", """        let unwired = assign_free_advice(
+            layouter.namespace(|| "unwired"),
+            config.advice[0],
+            bit.value().copied(),
+        )?;
+        let bit_point = generator
+            .clone()
+            .mul(layouter.namespace(|| format!("[bit {index}] G")), unwired)?;""")],
+    "bits: the added ones are not the encrypted ones": [(ONE_BIT, """        sum = config.add_chip().add(
+            layouter.namespace(|| format!("add bit {}", step + 1)),
+            &sum,
+            bit,
+        )?;""", """        let unwired = crate::backend::composition::assign_free_advice(
+            layouter.namespace(|| "unwired"),
+            config.advice[0],
+            bit.value().copied(),
+        )?;
+        sum = config.add_chip().add(
+            layouter.namespace(|| format!("add bit {}", step + 1)),
+            &sum,
+            &unwired,
+        )?;""")],
+    "ea_pk: the ciphertexts have their own": unwired(ENCRYPTED, "ea_pk", "shared\n            .ea_pk\n", "unwired\n", "point"),
 }
 ONLY_THE_FROZEN_KEY_SEES = {
     "old unsafe multiplication": [(CONFIG, "CircuitVersion::AnchoredBase", "CircuitVersion::InsecureUnanchoredBase")],

@@ -7,8 +7,9 @@ use zns_voting_circuit::backend::pasta_curves::{
 };
 use zns_voting_circuit::{
     ballot::{message_to_sign, Ballot, BallotError, VoteFields, BALLOT_SIZE},
-    name_vote::{NameVoteProof, RandomizedKey},
-    poll::Round,
+    elgamal::Ciphertext,
+    name_vote::{NameVoteProof, RandomizedKey, PROOF_SIZE},
+    poll::{Round, MAX_OPTIONS},
 };
 
 struct Poll {
@@ -39,7 +40,7 @@ impl Poll {
     }
 
     fn check(&self, ballot: &Ballot) -> Result<pallas::Base, BallotError> {
-        ballot.check(&self.round, verifying_key())
+        ballot.check(&self.round, &ea_pk(), verifying_key())
     }
 
     fn later_round(&self) -> Round {
@@ -60,7 +61,7 @@ fn some_fields() -> VoteFields {
     let statement = witness.statement(poll_id("poll")).unwrap();
     VoteFields {
         question_number: 1,
-        option_index: 0,
+        ciphertexts: statement.ciphertexts,
         nullifier: statement.nullifier,
         randomized_key: statement.randomized_key,
     }
@@ -70,23 +71,32 @@ fn some_ballot() -> Ballot {
     Ballot {
         round_id: pallas::Base::from(7),
         fields: some_fields(),
-        proof: NameVoteProof::try_from([3; 4544].as_slice()).unwrap(),
+        proof: NameVoteProof::try_from([3; PROOF_SIZE].as_slice()).unwrap(),
         signature: [4; 64],
     }
 }
 
 const ROUND_ID_AT: usize = 0;
 const QUESTION_NUMBER_AT: usize = 32;
-const NULLIFIER_AT: usize = 40;
-const RANDOMIZED_KEY_AT: usize = 72;
+const CIPHERTEXTS_AT: usize = 36;
+const NULLIFIER_AT: usize = 548;
+const RANDOMIZED_KEY_AT: usize = 580;
+const PROOF_AT: usize = 612;
 
 #[test]
 fn a_ballot_survives_being_written_and_read() {
     let ballot = some_ballot();
     let bytes = ballot.to_bytes();
-    assert_eq!(bytes.len(), 4712);
+    assert_eq!(bytes.len(), 5284);
     assert_eq!(Ballot::from_bytes(&bytes).unwrap(), ballot);
-    assert_eq!(bytes[QUESTION_NUMBER_AT..][..8], [1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(bytes[QUESTION_NUMBER_AT..][..4], [1, 0, 0, 0]);
+    for (index, ciphertext) in ballot.fields.ciphertexts.iter().enumerate() {
+        assert_eq!(
+            bytes[CIPHERTEXTS_AT + 64 * index..][..64],
+            ciphertext.to_bytes()
+        );
+    }
+    assert_eq!(bytes[PROOF_AT..][..PROOF_SIZE], [3; PROOF_SIZE]);
     assert_eq!(bytes[BALLOT_SIZE - 64..], [4; 64]);
 }
 
@@ -138,6 +148,29 @@ fn a_key_that_is_no_key_is_refused() {
 }
 
 #[test]
+fn a_ciphertext_that_is_not_two_points_is_refused() {
+    let identity = [0; 32];
+    let not_on_the_curve = {
+        let mut bytes = [0xff; 32];
+        bytes[31] = 0x7f;
+        bytes
+    };
+    for point in [identity, not_on_the_curve] {
+        let mut ciphertext = some_fields().ciphertexts[0].to_bytes();
+        ciphertext[32..].copy_from_slice(&point);
+        assert!(Ciphertext::from_bytes(&ciphertext).is_err());
+        for point_number in 0..2 * MAX_OPTIONS {
+            let mut bytes = some_ballot().to_bytes();
+            bytes[CIPHERTEXTS_AT + 32 * point_number..][..32].copy_from_slice(&point);
+            assert_eq!(
+                Ballot::from_bytes(&bytes).unwrap_err(),
+                BallotError::InvalidCiphertext
+            );
+        }
+    }
+}
+
+#[test]
 fn no_bytes_crash_the_reader() {
     let valid = some_ballot().to_bytes();
     let mut random_byte = {
@@ -158,13 +191,14 @@ fn no_bytes_crash_the_reader() {
                 .take(200)
                 .for_each(|byte| *byte = random_byte()),
             _ => {
-                let at = (usize::from(random_byte()) << 8 | usize::from(random_byte())) % 136;
+                let at = (usize::from(random_byte()) << 8 | usize::from(random_byte())) % PROOF_AT;
                 bytes[at] ^= 1 << (random_byte() % 8);
             }
         }
         if let Ok(ballot) = Ballot::from_bytes(&bytes) {
             assert_eq!(ballot.to_bytes().as_slice(), bytes);
-            let _ = ballot.check(&example_round(pallas::Base::from(77)), verifying_key());
+            let round = example_round(pallas::Base::from(77));
+            let _ = ballot.check(&round, &ea_pk(), verifying_key());
         }
     }
 }
@@ -180,9 +214,11 @@ fn everything_but_the_proof_is_signed() {
         let witness = VoterList::example().witness(&bob(), 2);
         witness.statement(poll_id("poll")).unwrap()
     };
-    let changes: [fn(&mut VoteFields, &zns_voting_circuit::name_vote::NameVoteStatement); 4] = [
+    let changes: [fn(&mut VoteFields, &zns_voting_circuit::name_vote::NameVoteStatement); 6] = [
         |fields, _| fields.question_number += 1,
-        |fields, _| fields.option_index += 1,
+        |fields, other| fields.ciphertexts = other.ciphertexts,
+        |fields, other| fields.ciphertexts[MAX_OPTIONS - 1] = other.ciphertexts[0],
+        |fields, _| fields.ciphertexts.swap(0, 1),
         |fields, other| fields.nullifier = other.nullifier,
         |fields, other| fields.randomized_key = other.randomized_key.clone(),
     ];
@@ -192,15 +228,9 @@ fn everything_but_the_proof_is_signed() {
         change(&mut changed, &other);
         messages.push(message_to_sign(round_id, &changed));
     }
-    let swapped = VoteFields {
-        question_number: fields.option_index,
-        option_index: fields.question_number,
-        ..fields.clone()
-    };
-    messages.push(message_to_sign(round_id, &swapped));
     messages.sort_unstable();
     messages.dedup();
-    assert_eq!(messages.len(), 7);
+    assert_eq!(messages.len(), 8);
 }
 
 #[test]
@@ -243,25 +273,61 @@ fn every_entry_can_answer_the_same_question() {
 #[test]
 fn an_answer_changed_after_signing_is_refused() {
     let poll = Poll::new();
+    let another_answer = poll.alices_vote(1, 0).fields.ciphertexts;
     let mut ballot = poll.alices_ballot();
-    ballot.fields.option_index = 0;
+    ballot.fields.ciphertexts = another_answer;
+    assert_eq!(poll.check(&ballot), Err(BallotError::InvalidSignature));
+
+    let mut ballot = poll.alices_ballot();
+    ballot.fields.ciphertexts.swap(0, 1);
     assert_eq!(poll.check(&ballot), Err(BallotError::InvalidSignature));
 }
 
 #[test]
-fn an_answer_the_question_does_not_have_is_refused() {
+fn the_owner_cannot_change_the_answer_of_a_proof() {
+    let poll = Poll::new();
+    let vote = poll.alices_vote(1, 1);
+    let another_answer = poll.alices_vote(1, 0).fields.ciphertexts;
+
+    let mut ballot = vote.ballot(&poll.round);
+    ballot.fields.ciphertexts = another_answer;
+    assert_eq!(
+        poll.check(&resigned(ballot, &vote)),
+        Err(BallotError::InvalidProof)
+    );
+
+    let mut ballot = vote.ballot(&poll.round);
+    ballot.fields.ciphertexts.swap(0, 1);
+    assert_eq!(
+        poll.check(&resigned(ballot, &vote)),
+        Err(BallotError::InvalidProof)
+    );
+}
+
+#[test]
+fn a_vote_encrypted_to_another_rounds_key_is_refused() {
+    let poll = Poll::new();
+    let ballot = poll.alices_ballot();
+    let mut another_key = ea_pk().to_bytes();
+    another_key[31] ^= 0x80;
+    let another_key = zns_voting_circuit::elgamal::EaPk::from_bytes(another_key).unwrap();
+    assert_eq!(
+        ballot.check(&poll.round, &another_key, verifying_key()),
+        Err(BallotError::InvalidProof)
+    );
+}
+
+#[test]
+fn a_question_the_round_does_not_have_is_refused() {
     let poll = Poll::new();
     let vote = poll.alices_vote(1, 1);
     let mut ballot = poll.alices_ballot();
-    for (question_number, option_index, refusal) in [
-        (1, 2, BallotError::NoSuchOption),
-        (3, 4, BallotError::NoSuchOption),
-        (0, 0, BallotError::NoSuchQuestion),
-        (4, 0, BallotError::NoSuchQuestion),
-    ] {
+    for question_number in [0, 4, u32::MAX] {
         ballot.fields.question_number = question_number;
-        ballot.fields.option_index = option_index;
-        assert_eq!(poll.check(&resigned(ballot.clone(), &vote)), Err(refusal));
+        assert_eq!(
+            poll.check(&resigned(ballot.clone(), &vote)),
+            Err(BallotError::NoSuchQuestion)
+        );
     }
 }
 
@@ -293,18 +359,18 @@ fn a_ballot_moved_to_another_round_is_refused() {
     let ballot = vote.ballot(&poll.round);
     assert_eq!(poll.check(&ballot), Ok(vote.fields.nullifier));
     assert_eq!(
-        ballot.check(&later_round, verifying_key()),
+        ballot.check(&later_round, &ea_pk(), verifying_key()),
         Err(BallotError::WrongRound)
     );
 
     let mut renamed = ballot.clone();
     renamed.round_id = later_round.id();
     assert_eq!(
-        renamed.check(&later_round, verifying_key()),
+        renamed.check(&later_round, &ea_pk(), verifying_key()),
         Err(BallotError::InvalidSignature)
     );
     assert_eq!(
-        resigned(renamed, &vote).check(&later_round, verifying_key()),
+        resigned(renamed, &vote).check(&later_round, &ea_pk(), verifying_key()),
         Err(BallotError::InvalidProof)
     );
 }

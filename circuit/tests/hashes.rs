@@ -5,6 +5,7 @@ use zns_voting_circuit::backend::pasta_curves::{
     arithmetic::CurveAffine, group::ff::PrimeField, pallas,
 };
 use zns_voting_circuit::{
+    elgamal::{encrypt, Randomness},
     hashes::{
         voter_entry_hash, voter_tree_parent, BALLOT_SIGNATURE_LABEL, NULLIFIER_LABEL,
         POLL_ID_LABEL, ROUND_LABEL, VOTER_ENTRY_LABEL,
@@ -37,10 +38,24 @@ fn frozen_values() -> String {
     let address = alice().address(7);
     let entry = voter_entry_hash(5, &address);
     let path = VoterTreePath::new(5, [pallas::Base::zero(); VOTER_TREE_DEPTH]).unwrap();
-    let witness =
-        NameVoteWitness::new(alice().viewing_key, address, path, random_scalar()).unwrap();
+    let witness = NameVoteWitness::new(
+        alice().viewing_key,
+        address,
+        path,
+        random_scalar(),
+        hidden_vote(None),
+    )
+    .unwrap();
     let nullifier = witness.statement(pallas::Base::from(9)).unwrap().nullifier;
     let hidden = Vote::new(&witness, pallas::Base::from(9)).hidden;
+    let randomness = Randomness::from_field(pallas::Base::from(11)).unwrap();
+    let [not_voted_for, voted_for] =
+        [false, true].map(|bit| encrypt(&ea_pk(), bit, &randomness).unwrap());
+    let c1 = not_voted_for.c1().coordinates().unwrap();
+    let c2_of_0 = not_voted_for.c2().coordinates().unwrap();
+    let c2_of_1 = voted_for.c2().coordinates().unwrap();
+    assert_eq!(not_voted_for.c1(), voted_for.c1());
+    let key = ea_pk().point().coordinates().unwrap();
     let g_d = hidden.g_d.coordinates().unwrap();
     let pk_d = hidden.pk_d.coordinates().unwrap();
     [
@@ -53,6 +68,14 @@ fn frozen_values() -> String {
         ("pk_d.x", *pk_d.x()),
         ("pk_d.y", *pk_d.y()),
         ("nk", hidden.nk),
+        ("ea_pk.x = ([13] G).x", *key.x()),
+        ("ea_pk.y", *key.y()),
+        ("encrypt(ea_pk, bit, 11).c1.x", *c1.x()),
+        ("encrypt(ea_pk, bit, 11).c1.y", *c1.y()),
+        ("encrypt(ea_pk, 0, 11).c2.x", *c2_of_0.x()),
+        ("encrypt(ea_pk, 0, 11).c2.y", *c2_of_0.y()),
+        ("encrypt(ea_pk, 1, 11).c2.x", *c2_of_1.x()),
+        ("encrypt(ea_pk, 1, 11).c2.y", *c2_of_1.y()),
     ]
     .map(|(name, value)| format!("{name} = {}\n", decimal(value)))
     .concat()

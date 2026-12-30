@@ -114,7 +114,8 @@ structure IsVote (P : Params) (root pollId nf : Fp) (rk ak : Point Fp) (nk : Fp)
 /-! ## The two rules for encrypted votes
 
 A vote answers one proposal. It has one ciphertext for each option, which encrypts a bit: set if
-the vote is for that option. The circuit does not check these rules yet. -/
+the vote is for that option. The Rust circuit checks these rules. The model in `Circuit.lean`
+does not cover them yet. -/
 
 /-- The most options a proposal can have, as in vote-sdk (`MaxVoteOptions`). Every vote has this
 many ciphertexts. The chain counts only the ones that are options of the proposal. -/

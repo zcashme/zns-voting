@@ -5,13 +5,16 @@
 First version. Not audited.
 
 - `zns-voting-circuit`: the name-vote proof, rounds and their poll IDs, ballots, and the
-  check a voting server runs on them. A ballot is one entry's answer to one question.
+  check a voting server runs on them. A ballot is one entry's answer to one question, encrypted
+  to the round's key: the proof shows it is for at most one option, and a server counts by adding
+  ciphertexts, as Valar's vote-sdk does.
 - `zns-voter-list`: the voter tree over an ordered list of unified addresses, and its root. An
   entry is told apart by its number, its place in the list. Names are not part of it.
 - `zns-voting`: the wallet SDK. A round session that owns every step from answers to counted
   votes, with saved state in SQLite, and a stand-in voting server for tests and examples.
 - Lean proofs of what the circuit accepts and what that guarantees.
-- The rules for encrypted votes, in `lean/Spec.lean`. The circuit does not check them yet.
+- The rules for encrypted votes, in `lean/Spec.lean`. The Lean model of the circuit does not
+  cover them yet.
 - Two backends, `zakura` (the default, through `voting-crypto-deps`) and `lrz` (Orchard 0.17).
   The circuit's key is the same on both.
 - `coinholder` feature, on by default: Valar's `zcash_voting` 5.5.2-rc.9, unchanged, as

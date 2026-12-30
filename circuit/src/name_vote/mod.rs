@@ -1,6 +1,7 @@
 mod checks;
 mod circuit;
 mod circuit_config;
+mod nonzero;
 mod proof;
 mod shared_values;
 mod statement;
@@ -12,5 +13,7 @@ pub use proof::{
     NameVoteProof, NameVoteProvingKey, NameVoteVerifyingKey, ProvingError, VerificationError,
     PROOF_SIZE,
 };
-pub use statement::{NameVoteStatement, RandomizedKey, StatementError, STATEMENT_SIZE};
-pub use witness::{NameVoteWitness, VoterTreePath, WitnessError, VOTER_TREE_DEPTH};
+pub use statement::{
+    NameVoteStatement, RandomizedKey, StatementError, PUBLIC_INPUT_COUNT, STATEMENT_SIZE,
+};
+pub use witness::{HiddenVote, NameVoteWitness, VoterTreePath, WitnessError, VOTER_TREE_DEPTH};

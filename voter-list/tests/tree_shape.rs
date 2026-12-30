@@ -107,11 +107,18 @@ fn a_path_from_the_tree_makes_a_proof_the_circuit_accepts() {
         <pallas::Scalar as zns_voter_list::backend::pasta_curves::group::ff::Field>::random(
             &mut rng,
         );
+    let ea_pk = {
+        use zns_voter_list::backend::pasta_curves::group::{Curve, GroupEncoding};
+        let generator = pallas::Point::from(zns_voting_circuit::elgamal::generator());
+        let point = (generator * pallas::Scalar::from(13)).to_affine();
+        zns_voting_circuit::elgamal::EaPk::from_bytes(point.to_bytes()).unwrap()
+    };
     let witness = NameVoteWitness::new(
         viewing_key(3),
         orchard_address(3),
         tree.path(2).unwrap(),
         randomizer,
+        zns_voting_circuit::name_vote::HiddenVote::new(ea_pk, Some(1), rng).unwrap(),
     )
     .unwrap();
     let (statement, proof) = NameVoteProvingKey::build()

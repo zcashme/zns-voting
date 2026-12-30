@@ -10,6 +10,17 @@ from runner import cargo_test, run, tests
 
 ELIGIBILITY = "src/eligibility.rs"
 VOTE = "src/vote.rs"
+STAND_IN = "src/stand_in_server.rs"
+
+
+# Whatever key makes the ballot's first ciphertext an encryption of 1 with randomness 1.
+BALLOT_KEY = """fn ballot_key(ballot: &Ballot) -> EaPk {
+    let generator = pallas::Point::from(elgamal::generator());
+    let point = pallas::Point::from(ballot.fields.ciphertexts[0].c2()) - generator;
+    EaPk::from_bytes(point.to_affine().to_bytes()).unwrap_or(EaPk::from_bytes(generator.to_affine().to_bytes()).unwrap())
+}
+
+"""
 
 
 CHANGES = {
@@ -25,10 +36,19 @@ CHANGES = {
 """, "")],
     "the mask is always the same": [(VOTE, "let randomizer = pallas::Scalar::random(&mut rng);", "let randomizer = pallas::Scalar::from(7);")],
     "every ballot is proven for question 1": [(VOTE, ".poll_id(choice.question_number)", ".poll_id(choice.question_number.min(1))")],
-    "the answer sent is always the first option": [(VOTE, "option_index: choice.option_index,", "option_index: 0,")],
+    "the answer sent is always the first option": [(VOTE, "HiddenVote::new(*ea_pk, Some(choice.option_index), &mut rng)",
+                                                    "HiddenVote::new(*ea_pk, Some(0), &mut rng)")],
+    "no answer is sent": [(VOTE, "HiddenVote::new(*ea_pk, Some(choice.option_index), &mut rng)",
+                           "HiddenVote::new(*ea_pk, None, &mut rng)")],
     "the question sent is always the first": [(VOTE, "question_number: choice.question_number,", "question_number: 1,")],
     "signatures are not checked in the wallet": [(VOTE, ".map_err(|_| VoteError::InvalidSignature)?;", ".ok();")],
+    "the stand-in server adds no ciphertext": [(STAND_IN, "            total.add(ciphertext);", "            let _ = (&total, ciphertext);")],
+    "the stand-in server counts options a question lacks": [(STAND_IN, "vec![EncryptedTotal::default(); question.options().len()]",
+                                                             "vec![EncryptedTotal::default(); 8]")],
+    "the stand-in server checks ballots against another key": [(STAND_IN, "ballot.check(&self.round, &self.ea_pk, &self.verifying_key)",
+                                                                "ballot.check(&self.round, &ballot_key(&ballot), &self.verifying_key)"),
+                                                               (STAND_IN, "impl fmt::Debug for StandInServer {", BALLOT_KEY + "impl fmt::Debug for StandInServer {")],
     "a mask is printed": [(VOTE, 'formatter.write_str("SigningRequest(hidden)")', 'write!(formatter, "SigningRequest({:?})", self.randomizer)')],
 }
 
-run(".", CHANGES, [tests("eligibility", "voting")])
+run(".", CHANGES, [tests("eligibility", "voting", "encrypted_votes")])

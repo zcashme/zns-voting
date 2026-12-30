@@ -24,7 +24,7 @@ pub use voting_server::VotingServer;
 pub use zcash_voting;
 pub use zns_voter_list as voter_list;
 pub use zns_voting_circuit::{
-    ballot,
+    ballot, elgamal,
     name_vote::{NameVoteProvingKey, NameVoteVerifyingKey},
     poll,
 };
