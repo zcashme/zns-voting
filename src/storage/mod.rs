@@ -14,10 +14,6 @@ use zns_voting_circuit::name_vote::{VoterTreePath, VOTER_TREE_DEPTH};
 
 use crate::{eligibility::OwnedVoter, round_plan::Decision, voting_server::Refusal};
 
-/// Everything the SDK remembers, in one SQLite file beside the wallet's own.
-///
-/// It holds each vote's mask until the vote is sent. Whoever reads a mask can tell which entry
-/// cast that vote.
 pub struct VotingDb {
     connection: Mutex<Connection>,
 }
@@ -58,12 +54,10 @@ pub(crate) enum VoterListStatus {
     DoesNotMatchRound,
 }
 
-/// How far a ballot has got. Each stage is saved before the next begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BallotStage {
     Proven = 1,
     Signed = 2,
-    /// Handed to the server. Until an answer is saved, it may or may not have been counted.
     Sending = 3,
     Counted = 4,
     Refused = 5,
@@ -72,16 +66,12 @@ pub(crate) enum BallotStage {
 #[derive(Clone, Debug)]
 pub(crate) struct StoredBallot {
     pub(crate) ballot_id: i64,
-    /// The entry whose votes the ballot holds.
     pub(crate) entry_number: u32,
-    /// The nullifier of its first vote. A server counts all of a ballot's votes or none, so one
-    /// nullifier tells whether the ballot was counted.
     pub(crate) first_nullifier: pallas::Base,
     pub(crate) stage: BallotStage,
     pub(crate) refusal: Option<Refusal>,
 }
 
-/// One account's saved state for one round.
 pub(crate) struct RoundStore<'db> {
     pub(crate) db: &'db VotingDb,
     pub(crate) round_id: pallas::Base,
@@ -93,7 +83,6 @@ impl RoundStore<'_> {
         (self.round_id.to_repr(), self.account_id)
     }
 
-    /// Remembers which viewing key this account uses in this round, and refuses another.
     pub(crate) fn bind_viewing_key(&self, viewing_key: &[u8]) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
         let connection = self.db.connection();
@@ -130,8 +119,6 @@ impl RoundStore<'_> {
         })
     }
 
-    /// Saves the outcome of loading the voter list: the wallet's entries, or that the list
-    /// was not the round's.
     pub(crate) fn save_voter_list_outcome(
         &self,
         owned_voters: Option<&[OwnedVoter]>,
@@ -208,12 +195,6 @@ impl RoundStore<'_> {
         Ok(intents)
     }
 
-    /// Saves all the decisions or none.
-    ///
-    /// A ballot holds an answer to every question. So once one of the account's ballots has been
-    /// handed to the server, a decision that changes any answer is refused: the account's other
-    /// entries would vote differently. Before that, a changed answer drops every ballot not yet
-    /// handed over, to be proven again: a ballot is one signed envelope.
     pub(crate) fn save_intents(&self, intents: &[(u32, Decision)]) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
         let mut connection = self.db.connection();
@@ -371,8 +352,6 @@ impl RoundStore<'_> {
         Ok(bytes.flatten())
     }
 
-    /// Moves proven ballots to signed, all or none. Does nothing to a ballot that is anywhere
-    /// else.
     pub(crate) fn save_signed_ballots(
         &self,
         signed_ballots: &[(i64, Vec<u8>)],
@@ -479,12 +458,8 @@ fn read_refusal(refusal: i64) -> Refusal {
 pub enum StorageError {
     Sqlite(rusqlite::Error),
     Corrupt,
-    /// This account already takes part in this round with another viewing key.
     AnotherViewingKey,
-    /// The decision disagrees with a vote that was already handed to the server.
-    IntentConflictsWithSentVote {
-        question_number: u32,
-    },
+    IntentConflictsWithSentVote { question_number: u32 },
 }
 
 impl From<rusqlite::Error> for StorageError {

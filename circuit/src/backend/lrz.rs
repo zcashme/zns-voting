@@ -1,5 +1,3 @@
-//! The librustzcash crates, under the names `voting-crypto-deps` gives the Zakura ones.
-
 pub use {::halo2_gadgets, ::halo2_proofs, ::orchard, ::pasta_curves, ::sinsemilla, ::zip32};
 
 use orchard::{
@@ -28,7 +26,6 @@ pub mod composition {
     };
 }
 
-/// The number or point a key holds, as the circuit uses it.
 pub trait CircuitValue {
     type Value;
     fn circuit_value(&self) -> Self::Value;
@@ -79,7 +76,6 @@ pub fn spend_auth_randomizer(randomizer: &pallas::Scalar) -> pallas::Scalar {
     *randomizer
 }
 
-/// The secret number behind a wallet's signing key.
 pub fn spend_authorizing_scalar(spending_key: &SpendingKey) -> pallas::Scalar {
     let unmasked = SpendAuthorizingKey::from(spending_key).randomize(&pallas::Scalar::zero());
     pallas::Scalar::from_repr(unmasked.to_bytes()).expect("a signing key holds a scalar")

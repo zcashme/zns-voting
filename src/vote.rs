@@ -16,17 +16,12 @@ use zns_voting_circuit::{
     poll::Round,
 };
 
-/// What the wallet signs for one ballot, outside this crate.
-///
-/// The signing key is the wallet's spend authorizing key randomized by `randomizer`. Whoever
-/// sees `randomizer` can tell which entry voted.
 #[derive(Clone)]
 pub struct SigningRequest {
     pub message: [u8; 32],
     pub randomizer: pallas::Scalar,
 }
 
-/// A ballot that is proven and waits for its signature: one entry's vote on every question.
 #[derive(Clone)]
 pub struct ProvenBallot {
     round_id: pallas::Base,
@@ -36,17 +31,6 @@ pub struct ProvenBallot {
 }
 
 impl ProvenBallot {
-    /// Needs no spending key.
-    ///
-    /// `owned_voters` come from the list the wallet built itself. Voting is refused if the round
-    /// was made for another list.
-    ///
-    /// `answers` has one entry for each question, the round's first question first: the option
-    /// the entry votes for, counted from 0, or nothing to skip the question. A skipped question
-    /// gets a vote too, so that nobody can tell which ones were skipped.
-    ///
-    /// Every answer is encrypted to `ea_pk`, the round's key. The randomness that hides it is not
-    /// kept. Every vote is proven with one randomized key, which the ballot is signed under.
     #[allow(clippy::too_many_arguments)]
     pub fn prove(
         viewing_key: &FullViewingKey,
@@ -121,15 +105,12 @@ impl ProvenBallot {
         }
     }
 
-    /// For the wallet's own storage, between proving and signing: the ballot with an empty
-    /// signature, then the randomizer of its signing key.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = self.unsigned_ballot().to_bytes();
         bytes.extend(self.randomizer.to_repr());
         bytes
     }
 
-    /// Reads what [`Self::to_bytes`] wrote.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let (unsigned, randomizer) = bytes.split_last_chunk::<32>()?;
         let Ballot {
@@ -147,7 +128,6 @@ impl ProvenBallot {
         })
     }
 
-    /// One for each question, the round's first question first.
     pub fn nullifiers(&self) -> Vec<pallas::Base> {
         self.votes.iter().map(|vote| vote.nullifier).collect()
     }
@@ -159,7 +139,6 @@ impl ProvenBallot {
         }
     }
 
-    /// `signature` answers [`Self::signing_request`].
     pub fn into_ballot(self, signature: [u8; 64]) -> Result<Ballot, VoteError> {
         let message = message_to_sign(self.round_id, &self.randomized_key, &self.votes);
         self.randomized_key

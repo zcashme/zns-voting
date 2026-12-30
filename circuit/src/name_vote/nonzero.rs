@@ -1,11 +1,3 @@
-//! Copied from Valar `voting-circuits`, `src/gadgets/nonzero.rs`. Only the import paths and the
-//! visibility differ.
-//!
-//! Small inverse-witness gadget for rejecting exact zero witnesses.
-//!
-//! These checks harden relations that are algebraically valid at zero but leak
-//! privacy when a prover chooses the degenerate value.
-
 use crate::backend::halo2_proofs::{
     circuit::{AssignedCell, Layouter},
     plonk::{Advice, Column, ConstraintSystem, Constraints, Error, Expression, Selector},
@@ -14,7 +6,6 @@ use crate::backend::halo2_proofs::{
 use crate::backend::pasta_curves::group::ff::Field;
 use crate::backend::pasta_curves::pallas;
 
-/// Configuration for field non-zero checks.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NonZeroConfig {
     value: Column<Advice>,
@@ -23,7 +14,6 @@ pub(super) struct NonZeroConfig {
 }
 
 impl NonZeroConfig {
-    /// Configures inverse-witness checks over the supplied advice columns.
     pub(super) fn configure(
         meta: &mut ConstraintSystem<pallas::Base>,
         advices: [Column<Advice>; 2],
@@ -45,7 +35,6 @@ impl NonZeroConfig {
         }
     }
 
-    /// Constrains `cell != 0` by assigning and checking its multiplicative inverse.
     pub(super) fn constrain_nonzero(
         &self,
         mut layouter: impl Layouter<pallas::Base>,

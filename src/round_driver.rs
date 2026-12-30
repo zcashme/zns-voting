@@ -9,51 +9,31 @@ use crate::{
     voting_server::{Refusal, VotingServer},
 };
 
-/// Why a run stopped. Each is something the wallet can act on.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RoundQuiescence {
-    /// Every decided vote has been counted.
     NoWorkLeft,
-    /// None of the wallet's addresses is on the voter list.
     NoEligibleEntries,
-    /// Nothing is proven until these questions have a choice or a skip.
-    NeedsBallot {
-        open_questions: Vec<u32>,
-    },
-    /// The wallet signs these ballots, hands the signatures over, and runs again.
-    NeedsSignatures {
-        ballots: Vec<i64>,
-    },
-    /// The server's voter list does not give the round's root. Nothing was proven or sent.
+    NeedsBallot { open_questions: Vec<u32> },
+    NeedsSignatures { ballots: Vec<i64> },
     ListDoesNotMatchRound,
-    /// The round is over. Nothing more can be sent.
     RoundEnded,
-    /// The server refused these ballots for good.
-    ChainTerminal {
-        ballots: Vec<(i64, Refusal)>,
-    },
-    /// The server did not answer. Running again later carries on from here.
+    ChainTerminal { ballots: Vec<(i64, Refusal)> },
     ServerUnreachable,
     Cancelled,
-    /// The run did as many steps as its policy allows and more are left.
     PassBudgetExhausted,
-    /// A step failed. Saved state is as the last finished step left it.
     Failed(VotingError),
 }
 
 #[derive(Debug)]
 pub struct RoundRunReport {
     pub quiescence: RoundQuiescence,
-    /// The last plan the driver read, if it could read one.
     pub plan: Option<RoundPlan>,
-    /// The steps this run finished, in order.
     pub finished_steps: Vec<NextStep>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct RoundDrivePolicy {
-    /// Steps one run may start. A safety net, not a schedule.
     pub max_dispatches: usize,
 }
 
@@ -65,7 +45,6 @@ impl Default for RoundDrivePolicy {
     }
 }
 
-/// The wallet's switch to stop a run at the next step boundary.
 #[derive(Clone, Debug, Default)]
 pub struct RunControl {
     is_cancelled: Arc<AtomicBool>,
@@ -97,7 +76,6 @@ impl<F: Fn(RoundDriveEvent) + Send + Sync> RoundDriveReporter for F {
     }
 }
 
-/// Asked before every step, because a run can outlast the round.
 pub trait RoundHostSource: Send + Sync {
     fn host_context(&self) -> RoundHostContext;
 }
@@ -108,7 +86,6 @@ impl<F: Fn() -> RoundHostContext + Send + Sync> RoundHostSource for F {
     }
 }
 
-/// Runs a round until nothing more can be done without the wallet.
 #[derive(Debug)]
 pub struct RoundDriver<'executor, S> {
     executor: &'executor RoundExecutor<S>,
@@ -128,8 +105,6 @@ impl<'executor, S: VotingServer> RoundDriver<'executor, S> {
         self
     }
 
-    /// Plans from saved state, does the first step, saves, and plans again, until a plan has
-    /// nothing the SDK can do alone. Never fails: every ending is a [`RoundQuiescence`].
     pub async fn run(
         &self,
         host: &dyn RoundHostSource,
@@ -177,7 +152,6 @@ impl<'executor, S: VotingServer> RoundDriver<'executor, S> {
     }
 }
 
-/// Why a plan with no step left stops. What the wallet must hear first comes first.
 fn quiescence_of(plan: &RoundPlan) -> RoundQuiescence {
     if plan.voter_list == VoterListState::DoesNotMatchRound {
         return RoundQuiescence::ListDoesNotMatchRound;

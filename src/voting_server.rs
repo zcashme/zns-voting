@@ -2,25 +2,17 @@ use std::{fmt, future::Future};
 
 use crate::backend::pasta_curves::pallas;
 
-/// The one connection the SDK has: to the voting server.
-///
-/// The round itself comes from the wallet when it opens the session.
 pub trait VotingServer: Send + Sync {
-    /// The unified address of every entry on the round's voter list, in the list's order.
-    ///
-    /// The SDK does not trust the answer. It rebuilds the root and compares it with the round's.
     fn voter_list(
         &self,
         round_id: pallas::Base,
     ) -> impl Future<Output = Result<Vec<String>, ServerUnreachable>> + Send;
 
-    /// Sends [`Ballot::to_bytes`](zns_voting_circuit::ballot::Ballot::to_bytes).
     fn submit_ballot(
         &self,
         ballot: &[u8],
     ) -> impl Future<Output = Result<Submission, ServerUnreachable>> + Send;
 
-    /// Whether the round has counted a vote with this nullifier.
     fn is_counted(
         &self,
         round_id: pallas::Base,
@@ -63,12 +55,10 @@ pub enum Submission {
 pub enum Refusal {
     UnknownRound,
     RoundEnded,
-    /// The round has already counted a vote with this nullifier.
     NullifierUsed,
     Invalid,
 }
 
-/// No answer came back. The server may or may not have acted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerUnreachable;
 

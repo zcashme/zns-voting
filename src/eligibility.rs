@@ -7,7 +7,6 @@ use crate::backend::orchard::{
 use zns_voter_list::VoterTree;
 use zns_voting_circuit::{hashes::voter_entry_hash, name_vote::VoterTreePath};
 
-/// One of the wallet's entries on a voter list, with what a proof needs. The list can be let go.
 #[derive(Clone, Debug)]
 pub struct OwnedVoter {
     pub address: Address,
@@ -15,21 +14,16 @@ pub struct OwnedVoter {
 }
 
 impl OwnedVoter {
-    /// The entry's place in the list, counted from 0.
     pub fn entry_number(&self) -> u32 {
         self.path.position()
     }
 
-    /// The root of the list this voter was found on.
     pub fn voter_list_root(&self) -> crate::backend::pasta_curves::pallas::Base {
         let entry = voter_entry_hash(self.entry_number(), &self.address);
         self.path.root(entry)
     }
 }
 
-/// The listed entries whose address belongs to this wallet, in the list's order.
-///
-/// Works from the whole list on the device, so nobody learns which entries were looked for.
 pub fn owned_voters(viewing_key: &FullViewingKey, voter_tree: &VoterTree) -> Vec<OwnedVoter> {
     let incoming_viewing_keys =
         [Scope::External, Scope::Internal].map(|scope| viewing_key.to_ivk(scope));

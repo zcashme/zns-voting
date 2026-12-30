@@ -47,7 +47,6 @@ impl VoterTreePath {
         )
     }
 
-    /// The entry's place in the bottom level, counted from 0.
     pub fn position(&self) -> u32 {
         self.position
     }
@@ -61,21 +60,15 @@ impl VoterTreePath {
     }
 }
 
-/// What a vote says about one question, and what hides it.
 #[derive(Clone)]
 pub struct HiddenVote {
     pub(super) ea_pk: EaPk,
-    /// One for each option: whether the vote is for it.
     pub(super) bits: [bool; MAX_OPTIONS],
     pub(super) randomness: [Randomness; MAX_OPTIONS],
     ciphertexts: [Ciphertext; MAX_OPTIONS],
 }
 
 impl HiddenVote {
-    /// Option 0 is the question's first. No option skips the question.
-    ///
-    /// Every vote has [`MAX_OPTIONS`] ciphertexts, so nobody can tell a skip from a choice, or
-    /// which option was chosen.
     pub fn new(
         ea_pk: EaPk,
         option_index: Option<u32>,

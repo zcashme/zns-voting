@@ -1,7 +1,3 @@
-//! ElGamal on Pallas with Orchard's `SpendAuthG`, as in vote-sdk's `crypto/elgamal`.
-//!
-//! Only what a vote needs: the round's key, a ciphertext, and encrypting one bit.
-
 use core::fmt;
 
 use rand::CryptoRng;
@@ -19,12 +15,10 @@ use crate::backend::pasta_curves::{
 
 pub const CIPHERTEXT_SIZE: usize = 64;
 
-/// `G`: Orchard's `SpendAuthG`, the generator of vote-sdk's `elgamal.PallasGenerator`.
 pub fn generator() -> pallas::Affine {
     FixedPoint::generator(&OrchardFixedBasesFull::SpendAuthG)
 }
 
-/// The key a round's votes are encrypted to. Never the identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EaPk(pallas::Affine);
 
@@ -42,7 +36,6 @@ impl EaPk {
     }
 }
 
-/// What hides one bit. Never zero. Whoever sees it can read the bit.
 #[derive(Clone, Copy)]
 pub struct Randomness(pallas::Base);
 
@@ -55,7 +48,6 @@ impl Randomness {
         }
     }
 
-    /// Nothing for zero.
     pub fn from_field(value: pallas::Base) -> Option<Self> {
         (!bool::from(value.is_zero())).then_some(Self(value))
     }
@@ -71,7 +63,6 @@ impl fmt::Debug for Randomness {
     }
 }
 
-/// One encrypted bit. Neither point is the identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ciphertext {
     c1: pallas::Affine,
@@ -87,7 +78,6 @@ impl Ciphertext {
         self.c2
     }
 
-    /// vote-sdk's encoding: `c1` then `c2`, each compressed.
     pub fn to_bytes(&self) -> [u8; CIPHERTEXT_SIZE] {
         let mut bytes = [0; CIPHERTEXT_SIZE];
         bytes[..32].copy_from_slice(&self.c1.to_bytes());
@@ -103,7 +93,6 @@ impl Ciphertext {
         })
     }
 
-    /// `c1.x`, `c1.y`, `c2.x`, `c2.y`.
     pub(crate) fn coordinates(&self) -> [pallas::Base; 4] {
         let [c1_x, c1_y] = coordinates(self.c1);
         let [c2_x, c2_y] = coordinates(self.c2);
@@ -111,9 +100,6 @@ impl Ciphertext {
     }
 }
 
-/// `c1 = [r] G` and `c2 = [bit] G + [r] ea_pk`.
-///
-/// Nothing if `c2` would be the identity. Random `r` does not give that.
 pub fn encrypt(ea_pk: &EaPk, bit: bool, randomness: &Randomness) -> Option<Ciphertext> {
     let generator = pallas::Point::from(generator());
     let r = base_to_scalar(randomness.value());
@@ -126,7 +112,6 @@ pub fn encrypt(ea_pk: &EaPk, bit: bool, randomness: &Randomness) -> Option<Ciphe
     })
 }
 
-/// The circuit multiplies by a base field element. Every one fits the scalar field.
 fn base_to_scalar(value: pallas::Base) -> pallas::Scalar {
     Option::from(pallas::Scalar::from_repr(value.to_repr()))
         .expect("the base field is the smaller one")

@@ -19,7 +19,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let (wallet, height) = (Path::new(wallet), height.parse()?);
 
-    // The wallet says which network it is on: it watches one registry or the other.
     let (list, left_out) = match VoterList::from_wallet(wallet, &Registry::MAINNET, height) {
         Err(ListError::RegistryNotWatched) => {
             VoterList::from_wallet(wallet, &Registry::TESTNET, height)?

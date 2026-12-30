@@ -12,41 +12,27 @@ use crate::{
     poll::MAX_OPTIONS,
 };
 
-/// The bytes of one vote: its ciphertexts, its nullifier and its proof.
 pub const VOTE_SIZE: usize = MAX_OPTIONS * CIPHERTEXT_SIZE + 32 + PROOF_SIZE;
 
-/// The bytes of a ballot for a round with this many questions.
 pub const fn ballot_size(question_count: usize) -> usize {
     32 + 32 + question_count * VOTE_SIZE + 64
 }
 
-/// One entry's answer to one question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vote {
-    /// One for each option a question can have, the question's first option first: an encrypted
-    /// 1 if the vote is for it, an encrypted 0 if not. A question with fewer options leaves the
-    /// last ones uncounted. A vote for no option skips the question.
     pub ciphertexts: [Ciphertext; MAX_OPTIONS],
     pub nullifier: pallas::Base,
-    /// Proven with the ballot's `randomized_key`.
     pub proof: NameVoteProof,
 }
 
-/// One entry's votes in a round: one for each question, the round's first question first.
-///
-/// Every vote is there, so nobody can tell which questions the entry skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ballot {
     pub round_id: pallas::Base,
-    /// The one key every vote is proven with and the ballot is signed under.
     pub randomized_key: RandomizedKey,
     pub votes: Vec<Vote>,
-    /// Under `randomized_key`, over [`message_to_sign`].
     pub signature: [u8; 64],
 }
 
-/// What a ballot's signature covers: the round, the key, and every vote's ciphertexts and
-/// nullifier in order. Not the proofs.
 pub fn message_to_sign(
     round_id: pallas::Base,
     randomized_key: &RandomizedKey,

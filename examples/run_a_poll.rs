@@ -1,7 +1,3 @@
-//! A whole round, start to finish: a voter list, a round, three wallets and a voting server.
-//!
-//!     cargo run --example run_a_poll --features stand-in-server
-
 use std::{
     future::Future,
     sync::Arc,
@@ -49,7 +45,6 @@ impl Wallet {
             .encode(&Network::Main)
     }
 
-    /// The wallet's own signer, or its hardware device: the spending key behind the vote's mask.
     fn sign(&self, request: &zns_voting::vote::SigningRequest) -> [u8; 64] {
         let signing_key = SpendAuthorizingKey::from(&self.spending_key)
             .randomize(&spend_auth_randomizer(&request.randomizer));
@@ -62,8 +57,6 @@ fn main() {
     let bob = Wallet::new("Bob", 2);
     let carol = Wallet::new("Carol", 3);
 
-    // The round's creator lists the address of every name at the snapshot block. Alice has two
-    // names, so she has two entries and two votes.
     let voter_list = vec![
         alice.address(),
         alice.address(),
@@ -157,11 +150,9 @@ fn main() {
             wallet.owner
         );
 
-        // The app is killed here. Everything it knew is in its database file.
         drop(app);
         let app = open_wallet_app();
 
-        // The wallet signs outside the SDK. The spending key never goes in.
         let requests = app.signing_requests().unwrap();
         let signatures: Vec<_> = requests
             .iter()

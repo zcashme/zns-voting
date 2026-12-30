@@ -9,33 +9,23 @@ use crate::{
     voting_server::Refusal,
 };
 
-/// The voter's decision for one question. A skip can become a choice, and a choice another one,
-/// until one of the account's ballots has been handed to the server. A ballot holds every
-/// answer, and a skipped question gets a vote for no option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
-    /// Option 0 is the question's first.
     Choice(u32),
     Skipped,
 }
 
-/// Every one of the wallet's listed entries votes this way on the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BallotIntent {
-    /// Question number 1 is the round's first.
     pub question_number: u32,
     pub decision: Decision,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NextStep {
-    /// Fetch the voter list, check it against the round, find the wallet's entries.
     LoadVoterList,
-    /// Prove one entry's vote on every question.
     ProveBallot { entry_number: u32 },
-    /// Hand a signed ballot to the server.
     SubmitBallot { ballot_id: i64 },
-    /// Find out what became of a ballot that was handed over without an answer coming back.
     ConfirmBallot { ballot_id: i64 },
 }
 
@@ -46,31 +36,21 @@ pub enum VoterListState {
     DoesNotMatchRound,
 }
 
-/// One of the wallet's entries on the voter list. The list says nothing about it but this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnedEntry {
-    /// The entry's place in the list, counted from 0.
     pub entry_number: u32,
     pub address: Address,
 }
 
-/// What is left to do in a round, worked out from saved state alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundPlan {
-    /// What the SDK can do now without the wallet, first things first.
     pub next_steps: Vec<NextStep>,
     pub voter_list: VoterListState,
-    /// The wallet's entries on the voter list, in the list's order.
     pub owned_entries: Vec<OwnedEntry>,
-    /// Questions with neither a choice nor a skip. Nothing is proven while any is open.
     pub open_questions: Vec<u32>,
-    /// Proven ballots the wallet has not signed yet.
     pub ballots_awaiting_signatures: Vec<i64>,
-    /// Ballots the server refused for good.
     pub refused_ballots: Vec<(i64, Refusal)>,
-    /// Ballots the server has counted. Each holds one entry's vote on every question.
     pub counted_ballots: usize,
-    /// Ballots decided on that the server has not counted yet.
     pub owed_ballots: usize,
 }
 
@@ -147,8 +127,6 @@ fn add_ballot_work(plan: &mut RoundPlan, ballots: &[StoredBallot]) {
     plan.next_steps.extend(submissions);
 }
 
-/// A step for every entry that has no ballot yet. A wallet that skips every question sends
-/// nothing.
 fn missing_proofs(
     owned_entries: &[OwnedEntry],
     intents: &BTreeMap<u32, Decision>,

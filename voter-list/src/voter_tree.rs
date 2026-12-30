@@ -14,10 +14,6 @@ use crate::{
 
 pub const MAX_VOTERS: usize = 1 << VOTER_TREE_DEPTH;
 
-/// The voter list: Orchard addresses in a fixed order, and the tree over them.
-///
-/// An entry's number is its place in the list, counted from 0. Each entry is one vote, and one
-/// address can hold several. Entries fill the bottom level from the left. Every other slot is zero.
 #[derive(Clone, Debug)]
 pub struct VoterTree {
     addresses: Vec<Address>,
@@ -26,7 +22,6 @@ pub struct VoterTree {
 }
 
 impl VoterTree {
-    /// Takes the unified addresses in the list's order. The order is part of the root.
     pub fn new<A: AsRef<str>>(
         network: Network,
         unified_addresses: impl IntoIterator<Item = A>,
@@ -86,12 +81,10 @@ impl VoterTree {
         self.slot(VOTER_TREE_DEPTH, 0)
     }
 
-    /// An entry's number is its index here.
     pub fn addresses(&self) -> &[Address] {
         &self.addresses
     }
 
-    /// What a proof for this entry needs, or `None` if the list has no such entry.
     pub fn path(&self, entry_number: u32) -> Option<VoterTreePath> {
         let position = usize::try_from(entry_number).ok()?;
         self.addresses.get(position)?;
@@ -110,12 +103,10 @@ impl VoterTree {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum VoterListError {
-    /// The entry is not a Zcash address.
     UnreadableAddress {
         entry_number: u32,
         reason: ParseError,
     },
-    /// The entry's address is for another network, or has no valid Orchard part.
     UnusableAddress {
         entry_number: u32,
         reason: ConversionError<&'static str>,

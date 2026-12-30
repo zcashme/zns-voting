@@ -8,8 +8,6 @@ use crate::{
 };
 
 impl Ballot {
-    /// The round ID, the randomized key, every vote, then the signature. The number of votes is
-    /// not written: the length says it.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = self.round_id.to_repr().to_vec();
         bytes.extend(self.randomized_key.to_bytes());
@@ -24,7 +22,6 @@ impl Ballot {
         bytes
     }
 
-    /// Refuses every byte string but the one [`Self::to_bytes`] gives.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BallotError> {
         let vote_count = vote_count(bytes.len()).ok_or(BallotError::WrongLength)?;
         let mut unread = bytes;
@@ -49,7 +46,6 @@ impl Ballot {
     }
 }
 
-/// How many votes a ballot of this length holds. A round has 1 to [`MAX_QUESTIONS`] questions.
 fn vote_count(length: usize) -> Option<usize> {
     let votes_length = length.checked_sub(ballot_size(0))?;
     let vote_count = votes_length / VOTE_SIZE;

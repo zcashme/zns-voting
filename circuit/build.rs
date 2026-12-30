@@ -1,5 +1,3 @@
-//! Says which backend feature to turn on, before a dependency fails with a less clear message.
-
 fn main() {
     let is_on = |feature: &str| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some();
     match (is_on("ZAKURA"), is_on("LRZ")) {

@@ -9,11 +9,6 @@ use crate::{
 };
 
 impl Ballot {
-    /// Whether this ballot counts in `round`, as long as its nullifiers are new there.
-    ///
-    /// `ea_pk` is the key the round's votes are encrypted to. Returns every vote's nullifier, the
-    /// first question's first. The caller refuses the whole ballot if the round has seen any of
-    /// them before, and counts only the ciphertexts of each question's own options.
     pub fn check(
         &self,
         round: &Round,

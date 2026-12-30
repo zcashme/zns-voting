@@ -86,18 +86,13 @@ impl Question {
     }
 }
 
-/// Everything about a round but its questions. Unchecked until it goes into a [`Round`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundSetup {
-    /// The vote chain the round lives on.
     pub chain_id: String,
-    /// The vote chain's block the round was created in.
     pub creation_height: u64,
-    /// The Zcash block the voter list was taken at.
     pub snapshot_height: u32,
     pub snapshot_block_hash: [u8; 32],
     pub voter_list_root: pallas::Base,
-    /// Seconds since 1970, compared with the vote chain's block time.
     pub end_time: u64,
     pub title: String,
     pub description: String,
@@ -128,7 +123,6 @@ impl Round {
         &self.setup
     }
 
-    /// Question number 1 is first.
     pub fn questions(&self) -> &[Question] {
         &self.questions
     }
@@ -159,8 +153,6 @@ impl Round {
         hash_to_field(ROUND_LABEL, &bytes)
     }
 
-    /// What a vote on this question is tied to. Each question has its own, so an entry's votes on
-    /// two questions have different nullifiers.
     pub fn poll_id(&self, question_number: u32) -> Result<pallas::Base, AnswerError> {
         self.question(question_number)?;
         let mut bytes = self.id().to_repr().to_vec();
@@ -168,7 +160,6 @@ impl Round {
         Ok(hash_to_field(POLL_ID_LABEL, &bytes))
     }
 
-    /// `option_index` 0 is the question's first option.
     pub fn check_answer(&self, question_number: u32, option_index: u32) -> Result<(), AnswerError> {
         let question = self.question(question_number)?;
         if option_index as usize >= question.options.len() {

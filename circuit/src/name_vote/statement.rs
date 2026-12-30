@@ -20,14 +20,12 @@ pub(super) mod public_input_row {
     pub(crate) const RANDOMIZED_KEY_Y: usize = 4;
     pub(crate) const EA_PK_X: usize = 5;
     pub(crate) const EA_PK_Y: usize = 6;
-    /// Four rows for each ciphertext: `c1.x`, `c1.y`, `c2.x`, `c2.y`.
     pub(crate) const CIPHERTEXTS: usize = 7;
     pub(crate) const COUNT: usize = CIPHERTEXTS + 4 * crate::poll::MAX_OPTIONS;
 }
 
 pub const STATEMENT_SIZE: usize = 160 + MAX_OPTIONS * CIPHERTEXT_SIZE;
 
-/// How many public values a proof has.
 pub const PUBLIC_INPUT_COUNT: usize = public_input_row::COUNT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,9 +34,7 @@ pub struct NameVoteStatement {
     pub poll_id: pallas::Base,
     pub nullifier: pallas::Base,
     pub randomized_key: RandomizedKey,
-    /// The key the vote is encrypted to.
     pub ea_pk: EaPk,
-    /// One for each option: an encrypted 1 if the vote is for it, an encrypted 0 if not.
     pub ciphertexts: [Ciphertext; MAX_OPTIONS],
 }
 

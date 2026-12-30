@@ -5,7 +5,6 @@ use zcash_address::{
 
 use crate::{backend::orchard::Address, Network};
 
-/// The Orchard part of a unified address. `zcash_address` refuses every other kind of address.
 pub(crate) struct OrchardPart(pub(crate) Address);
 
 impl TryFromAddress for OrchardPart {

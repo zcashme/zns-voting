@@ -1,12 +1,9 @@
 use zns_voter_list::Network;
 
-/// The ZNS registry on one network: the account that every Name Note is sent to.
 #[derive(Clone, Copy, Debug)]
 pub struct Registry<'a> {
     pub network: Network,
-    /// Its unified full viewing key, which is public.
     pub viewing_key: &'a str,
-    /// The block that holds its first anchors.
     pub birthday: u32,
 }
 

@@ -14,28 +14,20 @@ use crate::{
     voting_server::{Refusal, ServerUnreachable, Submission, VotingServer},
 };
 
-/// What an executor is bound to for its whole life: one account in one round.
 #[derive(Clone, Debug)]
 pub struct RoundBinding {
-    /// The wallet's own name for the account. Saved state is kept apart by it.
     pub account_id: String,
     pub network: Network,
-    /// The round, as the wallet read and authenticated it.
     pub round: Round,
-    /// The key the round's votes are encrypted to. The wallet authenticates it as it does the
-    /// round: a vote encrypted to another key can be read by whoever made that key.
     pub ea_pk: EaPk,
     pub viewing_key: FullViewingKey,
 }
 
-/// What can change while a round runs. Read again before every step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundHostContext {
-    /// Seconds since 1970.
     pub now_seconds: u64,
 }
 
-/// What the wallet signs for one proven ballot.
 #[derive(Clone, Debug)]
 pub struct BallotSigningRequest {
     pub ballot_id: i64,
@@ -50,8 +42,6 @@ pub(crate) enum StepOutcome {
     Failed(VotingError),
 }
 
-/// Does one step of a round for one account. [`RoundDriver`](crate::round_driver::RoundDriver)
-/// decides which.
 pub struct RoundExecutor<S> {
     database: Arc<VotingDb>,
     server: S,
@@ -95,14 +85,10 @@ impl<S: VotingServer> RoundExecutor<S> {
         }
     }
 
-    /// What is left to do, from saved state alone.
     pub fn plan(&self) -> Result<RoundPlan, VotingError> {
         Ok(plan_round(&self.store(), &self.binding.round)?)
     }
 
-    /// Saves all the decisions or none, and returns the new plan.
-    ///
-    /// A decision can change until one of the account's ballots has been handed to the server.
     pub fn set_ballot_intents(&self, intents: &[BallotIntent]) -> Result<RoundPlan, VotingError> {
         let round = &self.binding.round;
         let mut decisions = Vec::new();
@@ -120,7 +106,6 @@ impl<S: VotingServer> RoundExecutor<S> {
         self.plan()
     }
 
-    /// What the wallet must sign: one request for each proven ballot.
     pub fn signing_requests(&self) -> Result<Vec<BallotSigningRequest>, VotingError> {
         let mut signing_requests = Vec::new();
         for ballot_id in self.plan()?.ballots_awaiting_signatures {
@@ -132,9 +117,6 @@ impl<S: VotingServer> RoundExecutor<S> {
         Ok(signing_requests)
     }
 
-    /// Takes signatures by ballot, checks them and saves all the signed ballots or none.
-    ///
-    /// They need not cover every waiting ballot. A signed ballot is sent without the others.
     pub fn provide_signatures(
         &self,
         signatures: &[(i64, [u8; 64])],
@@ -179,7 +161,6 @@ impl<S: VotingServer> RoundExecutor<S> {
         Ok(StepOutcome::Done)
     }
 
-    /// The wallet's entries, or nothing if the list is not the one the round was made for.
     fn owned_voters_on(&self, unified_addresses: &[String]) -> Option<Vec<OwnedVoter>> {
         let voter_tree = VoterTree::new(self.binding.network, unified_addresses).ok()?;
         if voter_tree.root() != self.binding.round.setup().voter_list_root {
@@ -253,8 +234,6 @@ impl<S: VotingServer> RoundExecutor<S> {
         })
     }
 
-    /// A ballot was handed over and no answer was saved. A server counts all of a ballot's votes
-    /// or none, so if it counted the first, that is the answer. If not, it is safe to hand over again: a second copy would only be refused.
     async fn confirm_ballot(
         &self,
         ballot_id: i64,
@@ -300,7 +279,6 @@ impl<E: Into<VotingError>> From<E> for StepFailure {
 pub enum VotingError {
     Storage(StorageError),
     Vote(VoteError),
-    /// The round has no such question, or the question no such option.
     NoSuchAnswer,
     NoSuchBallotAwaitingSignature,
 }

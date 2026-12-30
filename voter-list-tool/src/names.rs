@@ -1,5 +1,3 @@
-//! Who owns each name, worked out from the registry's transactions as zns-resolver does.
-
 use std::collections::BTreeMap;
 
 use zcash_address::unified::{self, Encoding, Revision};
@@ -15,12 +13,10 @@ use crate::{
 
 struct LiveName {
     address: String,
-    /// The name's latest note.
     tip: Tip,
     tip_nullifier: [u8; 32],
 }
 
-/// Every live name and its address, sorted by name, after these transactions.
 pub(crate) fn live_names(
     registry: &Registry<'_>,
     transactions: &[RegistryTransaction],
@@ -44,8 +40,6 @@ pub(crate) fn live_names(
         .collect()
 }
 
-/// Makes the change this transaction's Name Note asks for, if the registry authorized it. Says
-/// whether it was a claim.
 fn apply(
     network: Network,
     transaction: &RegistryTransaction,
@@ -96,8 +90,6 @@ fn apply(
     action == Action::Claim
 }
 
-/// Whether the memo is a Name Note's, the note was made from that memo, and the address is one the
-/// registry could have written. Anyone can make such a note: this does not say who did.
 fn is_name_note(network: Network, received: &ReceivedNote) -> bool {
     let Ok(memo) = Memo::from_bytes(&received.memo) else {
         return false;
