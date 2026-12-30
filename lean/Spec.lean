@@ -148,7 +148,7 @@ structure IsEncryptedVote (P : Params) (root pollId nf : Fp) (rk eaPk : Point Fp
   encrypted : ∀ i : Fin maxOptions, IsEncryption P eaPk bits[i] cts[i]
   at_most_one : AtMostOne bits
 
-/-! ## The same numbers as the Rust (`tests/frozen/hashes.txt`) -/
+/-! ## The same numbers as the Rust -/
 
 def Conformance.alicesEntry : VoterEntry Fp where
   number := 5

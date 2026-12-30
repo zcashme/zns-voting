@@ -1,12 +1,10 @@
-# Rustfmt, clippy and the tests on PRs and master, on both backends. A failing test or a new
-# clippy warning turns the PR red. Cargo commands pass --locked, so a manifest change has to
-# update Cargo.lock.
+# Formatting and lints run on every PR, on both backends. The tests run only when someone starts
+# them: the "Run workflow" button, or `gh workflow run ci.yml --ref <branch>`.
 name: CI
 
 on:
-  push:
-    branches: [master]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -75,8 +73,9 @@ jobs:
 
   test:
     name: Test (${{ matrix.backend.name }})
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

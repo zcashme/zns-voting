@@ -1,5 +1,3 @@
-//! Reads the registry's notes from a `zcash_client_sqlite` wallet database.
-
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -15,12 +13,10 @@ use zns_voter_list::backend::{
 
 use crate::{Error, Registry};
 
-/// What one transaction did with the registry's notes.
 #[derive(Debug)]
 pub(crate) struct RegistryTransaction {
     pub(crate) height: u32,
     pub(crate) received: Vec<ReceivedNote>,
-    /// Nullifiers of the registry notes it spent.
     pub(crate) spent: Vec<[u8; 32]>,
 }
 
@@ -43,7 +39,6 @@ impl WalletDb {
         Ok(Self { connection })
     }
 
-    /// The block's hash as the chain orders its bytes, the reverse of how it is shown.
     pub(crate) fn block_hash(&self, height: u32) -> Result<[u8; 32], Error> {
         self.connection
             .query_row(
@@ -55,8 +50,6 @@ impl WalletDb {
             .ok_or(Error::BlockNotScanned(height))
     }
 
-    /// The transactions that received or spent a registry note, up to and including this block,
-    /// in the chain's order.
     pub(crate) fn registry_transactions(
         &self,
         registry: &Registry<'_>,
@@ -165,7 +158,6 @@ impl WalletDb {
     }
 }
 
-/// The part of a unified full viewing key that reads Ironwood notes.
 fn orchard_part(viewing_key: &str) -> Option<[u8; 96]> {
     let (_, _, viewing_key) = Ufvk::decode(viewing_key).ok()?;
     viewing_key.items().into_iter().find_map(|item| match item {

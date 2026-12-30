@@ -38,7 +38,6 @@ pub struct NameVoteCircuit {
     pub is_right_child: [Value<bool>; VOTER_TREE_DEPTH],
     pub siblings: [Value<pallas::Base>; VOTER_TREE_DEPTH],
     pub ea_pk: Value<pallas::Affine>,
-    /// One for each option: 1 if the vote is for it, 0 if not.
     pub bits: [Value<pallas::Base>; MAX_OPTIONS],
     pub randomness: [Value<pallas::Base>; MAX_OPTIONS],
 }

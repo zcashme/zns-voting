@@ -19,9 +19,6 @@ default = ["zakura"]
 zakura = ["zns-voting-circuit/zakura"]
 lrz = ["zns-voting-circuit/lrz"]
 
-[dev-dependencies]
-rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
-
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "deny"

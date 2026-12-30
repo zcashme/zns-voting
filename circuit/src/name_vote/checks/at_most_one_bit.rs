@@ -5,8 +5,6 @@ use crate::backend::pasta_curves::pallas;
 
 use crate::name_vote::{shared_values::SharedValues, NameVoteConfig};
 
-/// The bits add up to 0 or 1. They are added as Valar adds a vote's shares
-/// (`voting-circuits`, `src/vote_proof/circuit.rs`, 1157-1168).
 pub(in crate::name_vote) fn check_at_most_one_bit(
     config: &NameVoteConfig,
     mut layouter: impl Layouter<pallas::Base>,

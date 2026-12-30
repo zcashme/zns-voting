@@ -19,7 +19,6 @@ pub use round_executor::{
 pub use round_plan::{BallotIntent, Decision, NextStep, OwnedEntry, RoundPlan, VoterListState};
 pub use storage::VotingDb;
 pub use voting_server::VotingServer;
-/// Voting with ZEC instead of a name: Valar's crate, unchanged.
 #[cfg(feature = "coinholder")]
 pub use zcash_voting;
 pub use zns_voter_list as voter_list;

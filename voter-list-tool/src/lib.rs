@@ -1,5 +1,3 @@
-//! Makes the voter list of every live Zcash name at one block, from a wallet database.
-
 mod names;
 mod registry;
 mod wallet_db;
@@ -12,19 +10,14 @@ use zns_voter_list::{backend::pasta_curves::group::ff::PrimeField, VoterListErro
 pub use registry::Registry;
 use wallet_db::WalletDb;
 
-/// The voter list at one block, and what a round stores about it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoterList {
     pub snapshot_height: u32,
-    /// In hex, in the byte order that nodes and explorers show.
     pub snapshot_block_hash: String,
-    /// In hex, the field element's 32 bytes in little-endian order.
     pub voter_list_root: String,
-    /// One for each name, sorted by name. An entry's number is its index here.
     pub addresses: Vec<String>,
 }
 
-/// A live name that is not on the list, because its address cannot vote.
 #[derive(Debug)]
 pub struct LeftOut {
     pub name: String,
@@ -47,7 +40,6 @@ pub enum Error {
 }
 
 impl VoterList {
-    /// Every name that is live after this block. The wallet must have finished syncing up to it.
     pub fn from_wallet(
         wallet: &Path,
         registry: &Registry<'_>,

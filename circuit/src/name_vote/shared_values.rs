@@ -23,7 +23,6 @@ pub(super) struct SharedValues {
     pub(super) diversified_base: PointCells,
     pub(super) transmission_key: PointCells,
     pub(super) ea_pk: PointCells,
-    /// One for each option: 1 if the vote is for it.
     pub(super) bits: [FieldCell; MAX_OPTIONS],
     pub(super) public_poll_id: FieldCell,
     pub(super) voter_entry_label: FieldCell,
