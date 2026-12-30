@@ -10,6 +10,7 @@ Each result holds unless someone finds a `PoseidonCollision`, a `ZeroEntry` or a
 - `same_entry_same_keys`: every vote for one entry is made with the same keys.
 - `one_nullifier_per_entry`: one entry has one nullifier in a poll.
 - `same_nullifier_same_number_and_poll`: different numbers or polls never share a nullifier.
+- `ciphertext_hides_one_bit`: one ciphertext encrypts one bit only.
 -/
 
 namespace NameVote
@@ -191,5 +192,32 @@ theorem same_nullifier_same_number_and_poll (P : Params) {root root' pollId poll
     PoseidonCollision ∨ (pollId = pollId' ∧ entry.number = entry'.number) :=
   (nullifier_inj (first.nullifier_is_right.symm.trans second.nullifier_is_right)).imp_right
     fun h => ⟨h.2.1, h.2.2⟩
+
+/-! ## One ciphertext, one bit -/
+
+/-- A ciphertext encrypts one bit only, so it adds 0 or 1 to its option's total and nobody can
+later read it the other way. This needs no assumption about hashes. -/
+theorem ciphertext_hides_one_bit (P : Params) {eaPk : Point Fp} (hkey : eaPk.OnCurve)
+    {bit bit' : Bool} {ct : Ciphertext Fp} (first : IsEncryption P eaPk bit ct)
+    (second : IsEncryption P eaPk bit' ct) : bit = bit' := by
+  obtain ⟨r, -, rfl⟩ := first
+  obtain ⟨r', -, heq⟩ := second
+  have hG := P.spendAuthBase.onCurve
+  have hr : r.val = r'.val :=
+    scalars_eq_of_nsmul_eq hG (ZMod.val_lt r) (ZMod.val_lt r') (congrArg Ciphertext.c1 heq)
+  have hc2 := congrArg Ciphertext.c2 heq
+  simp only [encrypt] at hc2
+  rw [← hr] at hc2
+  have hmask : (r.val • eaPk).Valid := Point.valid_nsmul (.inl hkey) _
+  have hbit (b : Bool) : (if b then P.spendAuthBase.point else (0 : Point Fp)).Valid := by
+    cases b
+    · exact Point.valid_zero
+    · exact .inl hG
+  have hsum := (Point.ext_toSW_iff (Point.valid_add (hbit bit) hmask)
+    (Point.valid_add (hbit bit') hmask)).mp hc2
+  rw [Point.toSW_add (hbit bit) hmask, Point.toSW_add (hbit bit') hmask] at hsum
+  have hsame := (Point.ext_toSW_iff (hbit bit) (hbit bit')).mpr (add_right_cancel hsum)
+  have hne := Point.ne_zero_of_onCurve hG
+  cases bit <;> cases bit' <;> simp_all
 
 end NameVote

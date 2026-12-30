@@ -7,13 +7,19 @@ use zns_voting_circuit::backend::orchard::{
     Address,
 };
 use zns_voting_circuit::backend::pasta_curves::{
-    group::ff::{Field, FromUniformBytes},
+    group::{
+        ff::{Field, FromUniformBytes},
+        Curve, Group, GroupEncoding,
+    },
     pallas,
 };
 pub use zns_voting_circuit::backend::spend_auth_randomizer;
+use zns_voting_circuit::elgamal::{self, Ciphertext, EaPk};
 use zns_voting_circuit::name_vote::{
-    NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2,
+    HiddenVote, NameVoteCircuit, NameVoteWitness, VoterTreePath, CIRCUIT_SIZE_LOG2,
+    PUBLIC_INPUT_COUNT,
 };
+use zns_voting_circuit::poll::MAX_OPTIONS;
 
 use super::requirements::{HiddenValues, PublicValues};
 
@@ -44,6 +50,35 @@ pub fn labelled_field_element(label: &[u8; 16], message: &[u8]) -> pallas::Base 
         .personal(label)
         .hash(message);
     pallas::Base::from_uniform_bytes(digest.as_array())
+}
+
+/// `[13] G`, the key of the Lean file's check.
+pub fn ea_pk() -> EaPk {
+    let point = pallas::Point::from(elgamal::generator()) * pallas::Scalar::from(EA_SK);
+    EaPk::from_bytes(point.to_affine().to_bytes()).unwrap()
+}
+
+/// The secret behind [`ea_pk`]. A real round has no one who knows it.
+pub const EA_SK: u64 = 13;
+
+/// What each ciphertext encrypts, opened with the round's secret.
+pub fn decrypt(ciphertexts: &[Ciphertext; MAX_OPTIONS]) -> [bool; MAX_OPTIONS] {
+    let generator = pallas::Point::from(elgamal::generator());
+    ciphertexts.map(|ciphertext| {
+        let opened = ciphertext.c2() - ciphertext.c1() * pallas::Scalar::from(EA_SK);
+        assert!(opened == generator || opened == pallas::Point::identity());
+        opened == generator
+    })
+}
+
+/// The bits of a vote for this option, or for none.
+pub fn bits_of(option_index: Option<u32>) -> [bool; MAX_OPTIONS] {
+    core::array::from_fn(|index| option_index == Some(index as u32))
+}
+
+/// A vote for this option, or for none.
+pub fn hidden_vote(option_index: Option<u32>) -> HiddenVote {
+    HiddenVote::new(ea_pk(), option_index, system_rng()).unwrap()
 }
 
 pub fn poll_id(question: &str) -> pallas::Base {
@@ -126,17 +161,30 @@ impl VoterList {
         self.witness_with_randomizer(voter, position, random_scalar())
     }
 
+    /// The entry at `position` votes for option `position % 3`.
     pub fn witness_with_randomizer(
         &self,
         voter: &Person,
         position: usize,
         randomizer: pallas::Scalar,
     ) -> NameVoteWitness {
+        let vote = hidden_vote(Some(position as u32 % 3));
+        self.witness_of_vote(voter, position, randomizer, vote)
+    }
+
+    pub fn witness_of_vote(
+        &self,
+        voter: &Person,
+        position: usize,
+        randomizer: pallas::Scalar,
+        vote: HiddenVote,
+    ) -> NameVoteWitness {
         NameVoteWitness::new(
             voter.viewing_key.clone(),
             self.0.addresses()[position],
             self.path(position),
             randomizer,
+            vote,
         )
         .unwrap()
     }
@@ -151,8 +199,9 @@ pub struct Vote {
 impl Vote {
     pub fn new(witness: &NameVoteWitness, poll_id: pallas::Base) -> Self {
         let circuit = NameVoteCircuit::from(witness);
-        let [root, poll_id, nullifier, rk_x, rk_y] =
-            witness.statement(poll_id).unwrap().public_inputs();
+        let public_inputs = witness.statement(poll_id).unwrap().public_inputs();
+        let [root, poll_id, nullifier, rk_x, rk_y, ea_pk_x, ea_pk_y] =
+            core::array::from_fn(|row| public_inputs[row]);
         Self {
             hidden: HiddenValues {
                 ak: reveal(circuit.spend_validating_key),
@@ -164,12 +213,19 @@ impl Vote {
                 entry_number: reveal(circuit.entry_number),
                 is_right_child: circuit.is_right_child.map(reveal),
                 siblings: circuit.siblings.map(reveal),
+                ea_pk: reveal(circuit.ea_pk),
+                bits: circuit.bits.map(reveal),
+                randomness: circuit.randomness.map(reveal),
             },
             public: PublicValues {
                 root,
                 poll_id,
                 nullifier,
                 rk: [rk_x, rk_y],
+                ea_pk: [ea_pk_x, ea_pk_y],
+                ciphertexts: core::array::from_fn(|index| {
+                    core::array::from_fn(|coordinate| public_inputs[7 + 4 * index + coordinate])
+                }),
             },
         }
     }
@@ -193,17 +249,26 @@ impl Vote {
             entry_number: Value::known(hidden.entry_number),
             is_right_child: hidden.is_right_child.map(Value::known),
             siblings: hidden.siblings.map(Value::known),
+            ea_pk: Value::known(hidden.ea_pk),
+            bits: hidden.bits.map(Value::known),
+            randomness: hidden.randomness.map(Value::known),
         }
     }
 
-    pub fn public_inputs(&self) -> [pallas::Base; 5] {
+    pub fn public_inputs(&self) -> [pallas::Base; PUBLIC_INPUT_COUNT] {
         let PublicValues {
             root,
             poll_id,
             nullifier,
             rk: [rk_x, rk_y],
+            ea_pk: [ea_pk_x, ea_pk_y],
+            ciphertexts,
         } = self.public;
-        [root, poll_id, nullifier, rk_x, rk_y]
+        let mut public_inputs = vec![root, poll_id, nullifier, rk_x, rk_y, ea_pk_x, ea_pk_y];
+        public_inputs.extend(ciphertexts.as_flattened());
+        public_inputs
+            .try_into()
+            .expect("every public value is here")
     }
 
     pub fn is_accepted(&self) -> bool {

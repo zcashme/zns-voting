@@ -16,10 +16,14 @@ pub mod composition {
     pub use super::orchard::{
         circuit::{
             commit_ivk::{gadgets::commit_ivk, CommitIvkChip, CommitIvkConfig},
-            gadget::assign_free_advice,
+            gadget::{
+                add_chip::{AddChip, AddConfig},
+                assign_free_advice, AddInstruction,
+            },
         },
         constants::{
-            OrchardCommitDomains, OrchardFixedBases, OrchardFixedBasesFull, OrchardHashDomains,
+            OrchardBaseFieldBases, OrchardCommitDomains, OrchardFixedBases, OrchardFixedBasesFull,
+            OrchardHashDomains,
         },
     };
 }

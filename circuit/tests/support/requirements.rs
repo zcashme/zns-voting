@@ -4,7 +4,9 @@ use zns_voting_circuit::backend::pasta_curves::{
     pallas,
 };
 use zns_voting_circuit::backend::sinsemilla::CommitDomain;
+use zns_voting_circuit::elgamal;
 use zns_voting_circuit::hashes::{voter_tree_parent, NULLIFIER_LABEL, VOTER_ENTRY_LABEL};
+use zns_voting_circuit::poll::MAX_OPTIONS;
 
 #[derive(Clone, Debug)]
 pub struct HiddenValues {
@@ -17,6 +19,10 @@ pub struct HiddenValues {
     pub entry_number: pallas::Base,
     pub is_right_child: [bool; 20],
     pub siblings: [pallas::Base; 20],
+    pub ea_pk: pallas::Affine,
+    /// What the wallet claims to encrypt. An honest one is 0 or 1.
+    pub bits: [pallas::Base; MAX_OPTIONS],
+    pub randomness: [pallas::Base; MAX_OPTIONS],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +31,9 @@ pub struct PublicValues {
     pub poll_id: pallas::Base,
     pub nullifier: pallas::Base,
     pub rk: [pallas::Base; 2],
+    pub ea_pk: [pallas::Base; 2],
+    /// `c1.x`, `c1.y`, `c2.x`, `c2.y` of each ciphertext.
+    pub ciphertexts: [[pallas::Base; 4]; MAX_OPTIONS],
 }
 
 impl PublicValues {
@@ -34,6 +43,8 @@ impl PublicValues {
             poll_id,
             nullifier: nullifier(hidden, poll_id),
             rk: coordinates(randomized_key(hidden)),
+            ea_pk: coordinates(hidden.ea_pk),
+            ciphertexts: ciphertexts(hidden),
         }
     }
 }
@@ -44,6 +55,8 @@ pub enum Requirement {
     EntryIsListed,
     NullifierIsRight,
     SigningKeyIsMine,
+    BitsAreEncrypted,
+    AtMostOneBit,
 }
 
 pub fn broken_requirements(hidden: &HiddenValues, public: &PublicValues) -> Vec<Requirement> {
@@ -58,6 +71,11 @@ pub fn broken_requirements(hidden: &HiddenValues, public: &PublicValues) -> Vec<
             Requirement::SigningKeyIsMine,
             signing_key_is_mine(hidden, public),
         ),
+        (
+            Requirement::BitsAreEncrypted,
+            bits_are_encrypted(hidden, public),
+        ),
+        (Requirement::AtMostOneBit, at_most_one_bit(hidden)),
     ]
     .into_iter()
     .filter_map(|(requirement, holds)| (!holds).then_some(requirement))
@@ -88,6 +106,38 @@ fn nullifier_is_right(hidden: &HiddenValues, public: &PublicValues) -> bool {
 fn signing_key_is_mine(hidden: &HiddenValues, public: &PublicValues) -> bool {
     let rk = randomized_key(hidden);
     !bool::from(pallas::Point::from(rk).is_identity()) && public.rk == coordinates(rk)
+}
+
+/// Every bit is 0 or 1, no randomness is zero, the key is the public one, and each public
+/// ciphertext is `[r] G` and `[bit] G + [r] ea_pk`.
+fn bits_are_encrypted(hidden: &HiddenValues, public: &PublicValues) -> bool {
+    let is_bit = |bit: &pallas::Base| *bit == pallas::Base::zero() || *bit == pallas::Base::one();
+    let is_zero = |randomness: &pallas::Base| *randomness == pallas::Base::zero();
+    hidden.bits.iter().all(is_bit)
+        && !hidden.randomness.iter().any(is_zero)
+        && public.ea_pk == coordinates(hidden.ea_pk)
+        && public.ciphertexts == ciphertexts(hidden)
+}
+
+fn at_most_one_bit(hidden: &HiddenValues) -> bool {
+    let sum: pallas::Base = hidden.bits.iter().sum();
+    sum == pallas::Base::zero() || sum == pallas::Base::one()
+}
+
+/// The circuit multiplies by base field elements. The identity has the coordinates (0, 0).
+fn ciphertexts(hidden: &HiddenValues) -> [[pallas::Base; 4]; MAX_OPTIONS] {
+    let as_scalar = |value: pallas::Base| pallas::Scalar::from_repr(value.to_repr()).unwrap();
+    let generator = pallas::Point::from(elgamal::generator());
+    core::array::from_fn(|index| {
+        let r = as_scalar(hidden.randomness[index]);
+        let c1 = generator * r;
+        let c2 = generator * as_scalar(hidden.bits[index]) + hidden.ea_pk * r;
+        let [[c1_x, c1_y], [c2_x, c2_y]] = [c1, c2].map(|point| {
+            let coordinates = point.to_affine().coordinates();
+            Option::from(coordinates.map(|point| [*point.x(), *point.y()])).unwrap_or_default()
+        });
+        [c1_x, c1_y, c2_x, c2_y]
+    })
 }
 
 fn voter_list_root(hidden: &HiddenValues) -> pallas::Base {

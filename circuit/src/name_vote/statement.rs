@@ -6,7 +6,11 @@ use crate::backend::pasta_curves::{
     pallas,
 };
 
-use crate::hashes::coordinates;
+use crate::{
+    elgamal::{Ciphertext, EaPk, CIPHERTEXT_SIZE},
+    hashes::coordinates,
+    poll::MAX_OPTIONS,
+};
 
 pub(super) mod public_input_row {
     pub(crate) const VOTER_LIST_ROOT: usize = 0;
@@ -14,10 +18,17 @@ pub(super) mod public_input_row {
     pub(crate) const NULLIFIER: usize = 2;
     pub(crate) const RANDOMIZED_KEY_X: usize = 3;
     pub(crate) const RANDOMIZED_KEY_Y: usize = 4;
-    pub(crate) const COUNT: usize = 5;
+    pub(crate) const EA_PK_X: usize = 5;
+    pub(crate) const EA_PK_Y: usize = 6;
+    /// Four rows for each ciphertext: `c1.x`, `c1.y`, `c2.x`, `c2.y`.
+    pub(crate) const CIPHERTEXTS: usize = 7;
+    pub(crate) const COUNT: usize = CIPHERTEXTS + 4 * crate::poll::MAX_OPTIONS;
 }
 
-pub const STATEMENT_SIZE: usize = 128;
+pub const STATEMENT_SIZE: usize = 160 + MAX_OPTIONS * CIPHERTEXT_SIZE;
+
+/// How many public values a proof has.
+pub const PUBLIC_INPUT_COUNT: usize = public_input_row::COUNT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameVoteStatement {
@@ -25,6 +36,10 @@ pub struct NameVoteStatement {
     pub poll_id: pallas::Base,
     pub nullifier: pallas::Base,
     pub randomized_key: RandomizedKey,
+    /// The key the vote is encrypted to.
+    pub ea_pk: EaPk,
+    /// One for each option: an encrypted 1 if the vote is for it, an encrypted 0 if not.
+    pub ciphertexts: [Ciphertext; MAX_OPTIONS],
 }
 
 impl NameVoteStatement {
@@ -33,7 +48,15 @@ impl NameVoteStatement {
         bytes[..32].copy_from_slice(&self.voter_list_root.to_repr());
         bytes[32..64].copy_from_slice(&self.poll_id.to_repr());
         bytes[64..96].copy_from_slice(&self.nullifier.to_repr());
-        bytes[96..].copy_from_slice(&self.randomized_key.to_bytes());
+        bytes[96..128].copy_from_slice(&self.randomized_key.to_bytes());
+        bytes[128..160].copy_from_slice(&self.ea_pk.to_bytes());
+        for (ciphertext, bytes) in self
+            .ciphertexts
+            .iter()
+            .zip(bytes[160..].chunks_exact_mut(CIPHERTEXT_SIZE))
+        {
+            bytes.copy_from_slice(&ciphertext.to_bytes());
+        }
         bytes
     }
 
@@ -50,6 +73,20 @@ impl NameVoteStatement {
             poll_id: field_element(1)?,
             nullifier: field_element(2)?,
             randomized_key: RandomizedKey::from_bytes(chunk(3))?,
+            ea_pk: EaPk::from_bytes(chunk(4)).map_err(|_| StatementError::InvalidEaPk)?,
+            ciphertexts: {
+                let mut ciphertexts = Vec::with_capacity(MAX_OPTIONS);
+                for bytes in bytes[160..].chunks_exact(CIPHERTEXT_SIZE) {
+                    let bytes = bytes.try_into().expect("chunks of that size");
+                    ciphertexts.push(
+                        Ciphertext::from_bytes(bytes)
+                            .map_err(|_| StatementError::InvalidCiphertext)?,
+                    );
+                }
+                ciphertexts
+                    .try_into()
+                    .expect("the statement holds one ciphertext for each option")
+            },
         })
     }
 
@@ -61,6 +98,13 @@ impl NameVoteStatement {
         public_inputs[public_input_row::NULLIFIER] = self.nullifier;
         public_inputs[public_input_row::RANDOMIZED_KEY_X] = randomized_key_x;
         public_inputs[public_input_row::RANDOMIZED_KEY_Y] = randomized_key_y;
+        let [ea_pk_x, ea_pk_y] = coordinates(self.ea_pk.point().into());
+        public_inputs[public_input_row::EA_PK_X] = ea_pk_x;
+        public_inputs[public_input_row::EA_PK_Y] = ea_pk_y;
+        for (index, ciphertext) in self.ciphertexts.iter().enumerate() {
+            let row = public_input_row::CIPHERTEXTS + 4 * index;
+            public_inputs[row..row + 4].copy_from_slice(&ciphertext.coordinates());
+        }
         public_inputs
     }
 }
@@ -106,6 +150,8 @@ pub enum StatementError {
     IdentityRandomizedKey,
     InvalidRandomizedKey,
     NonCanonicalFieldElement,
+    InvalidEaPk,
+    InvalidCiphertext,
 }
 
 impl fmt::Display for StatementError {
@@ -114,6 +160,8 @@ impl fmt::Display for StatementError {
             Self::IdentityRandomizedKey => "the randomized key is the identity",
             Self::InvalidRandomizedKey => "the randomized key is not a valid key",
             Self::NonCanonicalFieldElement => "a field element is not in standard form",
+            Self::InvalidEaPk => "the round's key is not a point other than the identity",
+            Self::InvalidCiphertext => "a ciphertext is not two points other than the identity",
         })
     }
 }

@@ -26,13 +26,11 @@ CREATE TABLE IF NOT EXISTS ballot (
     round_id        BLOB NOT NULL,
     account_id      TEXT NOT NULL,
     entry_number    INTEGER NOT NULL,
-    question_number INTEGER NOT NULL,
-    option_index    INTEGER NOT NULL,
-    nullifier       BLOB NOT NULL,
+    first_nullifier BLOB NOT NULL,
     stage           INTEGER NOT NULL,
     refusal         INTEGER,
     proven_ballot   BLOB NOT NULL,
     signed_ballot   BLOB,
-    UNIQUE (round_id, account_id, entry_number, question_number)
+    UNIQUE (round_id, account_id, entry_number)
 );
 ";

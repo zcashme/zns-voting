@@ -47,12 +47,18 @@ The list's root goes into the round. A vote proves, without showing which entry:
 | The entry is listed | `Poseidon(label, number, g_d, pk_d)` is under the round's root |
 | The nullifier is right | `nullifier = Poseidon(label, nk, poll_id, number)` |
 | The signing key is mine | `rk = ak + [alpha] G` |
+| The answer is encrypted | each of eight ciphertexts holds 0 or 1 under the round's key |
+| At most one option | the eight add up to 0 or 1 |
 
-The vote's answer is signed under `rk` with the wallet's spending key. An entry has one nullifier
-per question, so a second vote on the same question is refused.
+The answer is encrypted to the round's key, one ciphertext for each option a question can have. The
+server adds them up without reading any and only the sums are opened, so nobody sees what a ballot
+says or how a question stands before the round ends. The vote is signed under `rk` with the
+wallet's spending key. An entry has one nullifier per question, so a second vote on the same
+question is refused.
 
-A ballot is one entry's answer to one question, and nothing in two ballots shows that they come from
-the same wallet. How they are sent still can: ballots that arrive together, or from one internet
+A ballot is one entry's votes in a round: one for every question, the skipped ones included, under
+one signature. So a wallet sends one ballot for each of its entries, every ballot of a round looks
+the same, and nothing in two ballots shows that they come from the same wallet. How they are sent still can: ballots that arrive together, or from one internet
 address, look related. The SDK does not hide that yet.
 
 [`circuit/README.md`](circuit/README.md) has the details, the sizes and what is proven about it.
@@ -111,16 +117,19 @@ should do the same, so that it does not end up with two versions of it.
 
 ## Wallet API Lifecycle
 
-1. Open the voting database with `VotingDb::open`. Bind the round, the account's viewing key and
-   the voting server to a `RoundExecutor`.
+1. Open the voting database with `VotingDb::open`. Bind the round, its key `ea_pk`, the account's
+   viewing key and the voting server to a `RoundExecutor`. The wallet authenticates `ea_pk` as it
+   does the round.
 2. Record choices and explicit skips with `set_ballot_intents`. An answer applies to every entry
-   the wallet owns. Nothing is proven while a question has neither. A skip means "not now" and can
-   become a choice later. An answer cannot change once its vote has been handed to the server.
+   the wallet owns. Nothing is proven while a question has neither. A ballot holds every answer,
+   so answers can change until the first of the wallet's ballots has been handed to the server,
+   and none can after that: a skipped question cannot be answered later. A wallet that skips
+   every question sends nothing.
 3. Call `RoundDriver::run`. It plans from saved state, loads the voter list and checks it against
    the round's root, finds the wallet's entries, proves, and returns a `RoundRunReport`.
-4. When the report says `NeedsSignatures`, read `signing_requests`, sign each outside the SDK and
-   hand the signatures to `provide_signatures`, each with its ballot's ID. The spending key never
-   enters the SDK. Run again. Each ballot is sent on its own once it is signed.
+4. When the report says `NeedsSignatures`, read `signing_requests`: one for each entry. Sign each
+   outside the SDK and hand the signatures to `provide_signatures`, each with its ballot's ID. The
+   spending key never enters the SDK. Run again. Each ballot is sent on its own once it is signed.
 5. Read the stop reason. `NoWorkLeft` means every vote was counted. The others say what the wallet
    must do: `NeedsBallot`, `NoEligibleEntries`, `ListDoesNotMatchRound`, `RoundEnded`,
    `ChainTerminal`, `ServerUnreachable`, `Cancelled`.
@@ -140,10 +149,13 @@ description of what a real one must do with a ballot:
 
 1. Decode it with `Ballot::from_bytes`.
 2. Refuse it if the round has ended.
-3. Call `Ballot::check` with the round. It checks the answer, signature and proof and returns the
-   nullifier.
-4. Refuse it if the round has already counted that nullifier.
-5. Record the nullifier and count the answer.
+3. Call `Ballot::check` with the round and its key. It checks that the ballot has one vote for
+   each question, the signature and every proof, and returns every vote's nullifier.
+4. Refuse the whole ballot if the round has already counted one of those nullifiers.
+5. Record the nullifiers. For each question, add each ciphertext of its own options to that
+   option's sum. A ballot counts whole or not at all.
+6. When the round ends, open the sums. The stand-in holds the round's whole secret key. A chain
+   splits it among its validators.
 
 It also hands out the round's voter list. A wallet rebuilds the root from it and refuses to vote
 if it does not match the round. Whether the list matches the registry is for anyone to check, with

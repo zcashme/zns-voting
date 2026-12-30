@@ -14,8 +14,13 @@ use zns_voting::backend::orchard::{
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     Address,
 };
+use zns_voting::backend::pasta_curves::{
+    group::{Curve, Group, GroupEncoding},
+    pallas,
+};
 use zns_voting::{
-    poll::{Question, Round, RoundSetup, VoteOption},
+    elgamal::{self, Ciphertext, EaPk},
+    poll::{Question, Round, RoundSetup, VoteOption, MAX_OPTIONS},
     vote::SigningRequest,
     voter_list::{Network, VoterTree},
     NameVoteProvingKey, NameVoteVerifyingKey,
@@ -29,6 +34,29 @@ pub fn proving_key() -> &'static NameVoteProvingKey {
 pub fn verifying_key() -> &'static NameVoteVerifyingKey {
     static KEY: OnceLock<NameVoteVerifyingKey> = OnceLock::new();
     KEY.get_or_init(NameVoteVerifyingKey::build)
+}
+
+/// The secret behind [`ea_pk`], for tests with no server. A real round has no one who knows it.
+pub const EA_SK: u64 = 13;
+
+pub fn ea_pk() -> EaPk {
+    let point = pallas::Point::from(elgamal::generator()) * pallas::Scalar::from(EA_SK);
+    EaPk::from_bytes(point.to_affine().to_bytes()).unwrap()
+}
+
+/// The option the ciphertexts are a vote for, opened with [`EA_SK`]. Nothing if for none.
+pub fn decrypted_option(ciphertexts: &[Ciphertext; MAX_OPTIONS]) -> Option<u32> {
+    let generator = pallas::Point::from(elgamal::generator());
+    let mut options = Vec::new();
+    for (index, ciphertext) in ciphertexts.iter().enumerate() {
+        let opened = ciphertext.c2() - ciphertext.c1() * pallas::Scalar::from(EA_SK);
+        assert!(opened == generator || opened == pallas::Point::identity());
+        if opened == generator {
+            options.push(index as u32);
+        }
+    }
+    assert!(options.len() <= 1, "a vote for {options:?}");
+    options.first().copied()
 }
 
 pub fn system_rng() -> UnwrapErr<SysRng> {

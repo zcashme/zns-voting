@@ -22,7 +22,7 @@ fn conflict_on(
 }
 
 #[test]
-fn an_answer_can_change_until_its_vote_is_sent() {
+fn an_answer_can_change_until_a_ballot_is_sent() {
     let poll = Poll::new();
     let executor = poll.fresh_executor(&bob());
     executor
@@ -31,21 +31,22 @@ fn an_answer_can_change_until_its_vote_is_sent() {
     executor.set_ballot_intents(&choices(&[(1, 0)])).unwrap();
     run(&executor);
     let waiting = executor.plan().unwrap().ballots_awaiting_signatures;
-    assert_eq!(waiting.len(), 3);
+    assert_eq!(waiting.len(), 1);
 
-    // Only the changed answer is proven again.
+    // A ballot is one signed envelope: a changed answer drops it, to be proven again.
     let plan = executor.set_ballot_intents(&choices(&[(3, 2)])).unwrap();
-    assert_eq!(plan.ballots_awaiting_signatures, waiting[..2]);
+    assert!(plan.ballots_awaiting_signatures.is_empty());
     let report = run(&executor);
     assert_eq!(
         report.finished_steps,
-        [NextStep::ProveBallot {
-            entry_number: BOB,
-            question_number: 3
-        }]
+        [NextStep::ProveBallot { entry_number: BOB }]
     );
+
+    // A signed ballot that was not handed over is dropped too.
     sign_waiting_ballots(&executor, &bob());
-    executor.set_ballot_intents(&choices(&[(2, 2)])).unwrap();
+    let plan = executor.set_ballot_intents(&choices(&[(2, 2)])).unwrap();
+    assert!(plan.ballots_awaiting_signatures.is_empty());
+    assert_eq!(plan.owed_ballots, 1);
 
     let report = run_and_sign(&executor, &bob());
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
@@ -53,11 +54,28 @@ fn an_answer_can_change_until_its_vote_is_sent() {
         poll.server.totals(),
         [vec![1, 0], vec![0, 0, 1], vec![0, 0, 1, 0]]
     );
-    assert_eq!(poll.server.received_ballot_count(), 3);
+    assert_eq!(poll.server.received_ballot_count(), 1);
 }
 
 #[test]
-fn an_answer_cannot_change_once_its_vote_is_sent() {
+fn saving_the_same_answers_again_keeps_the_ballots() {
+    let poll = Poll::new();
+    let executor = poll.fresh_executor(&alice());
+    executor
+        .set_ballot_intents(&choices(&EVERY_QUESTION))
+        .unwrap();
+    run(&executor);
+    let waiting = executor.plan().unwrap().ballots_awaiting_signatures;
+    assert_eq!(waiting.len(), 3);
+    let plan = executor
+        .set_ballot_intents(&choices(&EVERY_QUESTION))
+        .unwrap();
+    assert_eq!(plan.ballots_awaiting_signatures, waiting);
+    assert!(run(&executor).finished_steps.is_empty());
+}
+
+#[test]
+fn no_answer_can_change_once_a_ballot_is_sent() {
     let poll = Poll::new();
     let executor = poll.fresh_executor(&bob());
     executor
@@ -65,10 +83,13 @@ fn an_answer_cannot_change_once_its_vote_is_sent() {
         .unwrap();
     run_and_sign(&executor, &bob());
 
-    assert!(conflict_on(
-        1,
-        executor.set_ballot_intents(&choices(&[(1, 0)]))
-    ));
+    for (question, option) in [(1, 0), (2, 1), (3, 0)] {
+        let another_answer = choices(&[(question, option)]);
+        assert!(conflict_on(
+            question,
+            executor.set_ballot_intents(&another_answer)
+        ));
+    }
     assert!(conflict_on(2, executor.set_ballot_intents(&skips(&[2]))));
     executor
         .set_ballot_intents(&choices(&EVERY_QUESTION))
@@ -81,51 +102,49 @@ fn an_answer_cannot_change_once_its_vote_is_sent() {
         poll.server.totals(),
         [vec![0, 1], vec![1, 0, 0], vec![0, 0, 0, 1]]
     );
-    assert_eq!(poll.server.received_ballot_count(), 3);
+    assert_eq!(poll.server.received_ballot_count(), 1);
 }
 
+/// Alice has three entries. Once the ballot of one is on its way, the other two cannot say
+/// anything else: an answer is for all of a wallet's entries.
 #[test]
-fn an_answer_is_locked_from_the_moment_its_vote_is_handed_over() {
+fn every_answer_is_locked_from_the_moment_one_ballot_is_handed_over() {
     let poll = Poll::new();
-    let executor = poll.fresh_executor(&bob());
+    let executor = poll.fresh_executor(&alice());
     executor
         .set_ballot_intents(&choices(&EVERY_QUESTION))
         .unwrap();
     run(&executor);
-    sign_waiting_ballots(&executor, &bob());
+    sign_waiting_ballots(&executor, &alice());
     poll.server.lose_next_reply();
     assert!(matches!(
         run(&executor).quiescence,
         RoundQuiescence::ServerUnreachable
     ));
+    assert_eq!(poll.server.received_ballot_count(), 1);
 
-    assert!(conflict_on(
-        1,
-        executor.set_ballot_intents(&choices(&[(1, 0)]))
-    ));
-    // The ballots that were not handed over yet can still change.
-    executor.set_ballot_intents(&choices(&[(2, 2)])).unwrap();
-    let report = run_and_sign(&executor, &bob());
-    assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
-    assert_eq!(
-        poll.server.totals(),
-        [vec![0, 1], vec![0, 0, 1], vec![0, 0, 0, 1]]
-    );
-}
-
-#[test]
-fn a_skipped_question_can_be_answered_later() {
-    let poll = Poll::new();
-    let executor = poll.fresh_executor(&alice());
-    executor.set_ballot_intents(&choices(&[(1, 1)])).unwrap();
-    executor.set_ballot_intents(&skips(&[2, 3])).unwrap();
+    for (question, option) in [(1, 0), (2, 2), (3, 1)] {
+        let another_answer = choices(&[(question, option)]);
+        assert!(conflict_on(
+            question,
+            executor.set_ballot_intents(&another_answer)
+        ));
+    }
     let report = run_and_sign(&executor, &alice());
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
     assert_eq!(
         poll.server.totals(),
-        [vec![0, 3], vec![0, 0, 0], vec![0, 0, 0, 0]]
+        [vec![0, 3], vec![3, 0, 0], vec![0, 0, 0, 3]]
     );
+}
 
+#[test]
+fn a_skip_can_become_an_answer_until_a_ballot_is_sent() {
+    let poll = Poll::new();
+    let executor = poll.fresh_executor(&alice());
+    executor.set_ballot_intents(&choices(&[(1, 1)])).unwrap();
+    executor.set_ballot_intents(&skips(&[2, 3])).unwrap();
+    run(&executor);
     executor.set_ballot_intents(&choices(&[(2, 1)])).unwrap();
     let report = run_and_sign(&executor, &alice());
     assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
@@ -133,11 +152,32 @@ fn a_skipped_question_can_be_answered_later() {
         poll.server.totals(),
         [vec![0, 3], vec![0, 3, 0], vec![0, 0, 0, 0]]
     );
-    assert_eq!(report.plan.unwrap().counted_votes, 6);
+}
+
+/// A skipped question has a vote in the ballot like any other, for no option. So it is spent.
+#[test]
+fn a_skipped_question_cannot_be_answered_once_a_ballot_is_sent() {
+    let poll = Poll::new();
+    let executor = poll.fresh_executor(&alice());
+    executor.set_ballot_intents(&choices(&[(1, 1)])).unwrap();
+    executor.set_ballot_intents(&skips(&[2, 3])).unwrap();
+    let report = run_and_sign(&executor, &alice());
+    assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
+    assert_eq!(report.plan.unwrap().counted_ballots, 3);
+    assert_eq!(poll.server.received_ballot_count(), 3);
+    assert_eq!(
+        poll.server.totals(),
+        [vec![0, 3], vec![0, 0, 0], vec![0, 0, 0, 0]]
+    );
+
     assert!(conflict_on(
-        1,
-        executor.set_ballot_intents(&choices(&[(1, 0)]))
+        2,
+        executor.set_ballot_intents(&choices(&[(2, 1)]))
     ));
+    assert_eq!(
+        poll.server.totals(),
+        [vec![0, 3], vec![0, 0, 0], vec![0, 0, 0, 0]]
+    );
 }
 
 #[test]
@@ -145,11 +185,19 @@ fn skipping_everything_sends_nothing() {
     let poll = Poll::new();
     let executor = poll.fresh_executor(&alice());
     executor.set_ballot_intents(&skips(&[1, 2, 3])).unwrap();
-    assert!(matches!(
-        run(&executor).quiescence,
-        RoundQuiescence::NoWorkLeft
-    ));
+    let report = run(&executor);
+    assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
+    assert_eq!(report.plan.unwrap().owed_ballots, 0);
     assert_eq!(poll.server.received_ballot_count(), 0);
+
+    // Nothing was sent, so the wallet can still vote.
+    executor.set_ballot_intents(&choices(&[(3, 0)])).unwrap();
+    let report = run_and_sign(&executor, &alice());
+    assert!(matches!(report.quiescence, RoundQuiescence::NoWorkLeft));
+    assert_eq!(
+        poll.server.totals(),
+        [vec![0, 0], vec![0, 0, 0], vec![3, 0, 0, 0]]
+    );
 }
 
 #[test]

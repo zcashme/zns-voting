@@ -5,6 +5,7 @@ use zns_voting_circuit::backend::pasta_curves::{
     group::{ff::PrimeField, Group, GroupEncoding},
     pallas,
 };
+use zns_voting_circuit::elgamal::EaPk;
 use zns_voting_circuit::name_vote::{
     NameVoteProof, NameVoteProvingKey, NameVoteStatement, NameVoteVerifyingKey, ProvingError,
     StatementError, VerificationError, PROOF_SIZE,
@@ -79,11 +80,19 @@ fn proof_belongs_to_one_statement() {
         .witness(&alice(), 0)
         .statement(poll_id("another poll"))
         .unwrap();
-    let changes: [fn(&mut NameVoteStatement, NameVoteStatement); 4] = [
+    let changes: [fn(&mut NameVoteStatement, NameVoteStatement); 8] = [
         |statement, _| statement.voter_list_root += pallas::Base::one(),
         |statement, another| statement.poll_id = another.poll_id,
         |statement, another| statement.nullifier = another.nullifier,
         |statement, another| statement.randomized_key = another.randomized_key,
+        |statement, another| statement.ciphertexts = another.ciphertexts,
+        |statement, another| statement.ciphertexts[7] = another.ciphertexts[7],
+        |statement, _| statement.ciphertexts.swap(0, 1),
+        |statement, _| {
+            let mut negated = statement.ea_pk.to_bytes();
+            negated[31] ^= 0x80;
+            statement.ea_pk = EaPk::from_bytes(negated).unwrap();
+        },
     ];
     for change in changes {
         let mut changed = statement.clone();
@@ -117,18 +126,41 @@ fn statement_has_exactly_one_encoding() {
     }
 
     let mut not_a_key = bytes;
-    not_a_key[96..].fill(0xff);
+    not_a_key[96..128].fill(0xff);
     assert_eq!(
         NameVoteStatement::from_bytes(&not_a_key),
         Err(StatementError::InvalidRandomizedKey)
     );
+
+    let identity = [0; 32];
+    let not_on_the_curve = {
+        let mut bytes = [0xff; 32];
+        bytes[31] = 0x7f;
+        bytes
+    };
+    for point in [identity, not_on_the_curve] {
+        let mut no_ea_pk = bytes;
+        no_ea_pk[128..160].copy_from_slice(&point);
+        assert_eq!(
+            NameVoteStatement::from_bytes(&no_ea_pk),
+            Err(StatementError::InvalidEaPk)
+        );
+        for point_number in 0..16 {
+            let mut no_ciphertext = bytes;
+            no_ciphertext[160 + 32 * point_number..][..32].copy_from_slice(&point);
+            assert_eq!(
+                NameVoteStatement::from_bytes(&no_ciphertext),
+                Err(StatementError::InvalidCiphertext)
+            );
+        }
+    }
 }
 
 #[test]
 fn identity_signing_key_is_refused() {
     let identity = pallas::Point::identity().to_bytes();
     let mut bytes = proven_vote().0.to_bytes();
-    bytes[96..].copy_from_slice(&identity);
+    bytes[96..128].copy_from_slice(&identity);
     assert_eq!(
         NameVoteStatement::from_bytes(&bytes),
         Err(StatementError::IdentityRandomizedKey)

@@ -130,6 +130,7 @@ fn main() {
                 account_id: wallet.owner.into(),
                 network: Network::Main,
                 round: round.clone(),
+                ea_pk: server.ea_pk(),
                 viewing_key: wallet.viewing_key(),
             };
             let database = Arc::new(VotingDb::open(&database_file).unwrap());

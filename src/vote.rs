@@ -10,21 +10,11 @@ use rand::CryptoRng;
 
 use crate::eligibility::OwnedVoter;
 use zns_voting_circuit::{
-    ballot::{message_to_sign, Ballot, VoteFields},
-    name_vote::{NameVoteProof, NameVoteProvingKey, NameVoteWitness, RandomizedKey, PROOF_SIZE},
-    poll::{AnswerError, Round},
+    ballot::{message_to_sign, Ballot, Vote},
+    elgamal::EaPk,
+    name_vote::{HiddenVote, NameVoteProvingKey, NameVoteWitness, RandomizedKey},
+    poll::Round,
 };
-
-/// One of the wallet's entries answering one question.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Choice {
-    /// The entry's place in the voter list, counted from 0.
-    pub entry_number: u32,
-    /// Question number 1 is the round's first.
-    pub question_number: u32,
-    /// Option 0 is the question's first.
-    pub option_index: u32,
-}
 
 /// What the wallet signs for one ballot, outside this crate.
 ///
@@ -36,12 +26,12 @@ pub struct SigningRequest {
     pub randomizer: pallas::Scalar,
 }
 
-/// A ballot that is proven and waits for its signature.
+/// A ballot that is proven and waits for its signature: one entry's vote on every question.
 #[derive(Clone)]
 pub struct ProvenBallot {
     round_id: pallas::Base,
-    fields: VoteFields,
-    proof: NameVoteProof,
+    randomized_key: RandomizedKey,
+    votes: Vec<Vote>,
     randomizer: pallas::Scalar,
 }
 
@@ -50,11 +40,21 @@ impl ProvenBallot {
     ///
     /// `owned_voters` come from the list the wallet built itself. Voting is refused if the round
     /// was made for another list.
+    ///
+    /// `answers` has one entry for each question, the round's first question first: the option
+    /// the entry votes for, counted from 0, or nothing to skip the question. A skipped question
+    /// gets a vote too, so that nobody can tell which ones were skipped.
+    ///
+    /// Every answer is encrypted to `ea_pk`, the round's key. The randomness that hides it is not
+    /// kept. Every vote is proven with one randomized key, which the ballot is signed under.
+    #[allow(clippy::too_many_arguments)]
     pub fn prove(
         viewing_key: &FullViewingKey,
         owned_voters: &[OwnedVoter],
         round: &Round,
-        choice: Choice,
+        ea_pk: &EaPk,
+        entry_number: u32,
+        answers: &[Option<u32>],
         proving_key: &NameVoteProvingKey,
         mut rng: impl CryptoRng,
     ) -> Result<Self, VoteError> {
@@ -63,103 +63,113 @@ impl ProvenBallot {
         if owned_voters.iter().any(is_on_another_list) {
             return Err(VoteError::ListDoesNotMatchRound);
         }
-        round
-            .check_answer(choice.question_number, choice.option_index)
-            .map_err(answer_error)?;
-        let poll_id = round
-            .poll_id(choice.question_number)
-            .map_err(answer_error)?;
+        if answers.len() != round.questions().len() {
+            return Err(VoteError::WrongAnswerCount);
+        }
+        for (question_number, answer) in (1..).zip(answers) {
+            if let Some(option_index) = answer {
+                round
+                    .check_answer(question_number, *option_index)
+                    .map_err(|_| VoteError::NoSuchOption)?;
+            }
+        }
 
-        let is_chosen = |voter: &&OwnedVoter| voter.entry_number() == choice.entry_number;
+        let is_chosen = |voter: &&OwnedVoter| voter.entry_number() == entry_number;
         let voter = owned_voters.iter().find(is_chosen);
         let voter = voter.ok_or(VoteError::EntryNotOwned)?;
         let randomizer = pallas::Scalar::random(&mut rng);
-        let witness = NameVoteWitness::new(
-            viewing_key.clone(),
-            voter.address,
-            voter.path.clone(),
-            randomizer,
-        )
-        .map_err(|_| VoteError::EntryNotOwned)?;
-        let (statement, proof) = proving_key
-            .prove(&witness, poll_id, &mut rng)
-            .map_err(|_| VoteError::ProvingFailed)?;
+        let mut randomized_key = None;
+        let mut votes = Vec::with_capacity(answers.len());
+        for (question_number, answer) in (1..).zip(answers) {
+            let vote =
+                HiddenVote::new(*ea_pk, *answer, &mut rng).map_err(|_| VoteError::NoSuchOption)?;
+            let witness = NameVoteWitness::new(
+                viewing_key.clone(),
+                voter.address,
+                voter.path.clone(),
+                randomizer,
+                vote,
+            )
+            .map_err(|_| VoteError::EntryNotOwned)?;
+            let poll_id = round
+                .poll_id(question_number)
+                .expect("there is an answer for each question and no more");
+            let (statement, proof) = proving_key
+                .prove(&witness, poll_id, &mut rng)
+                .map_err(|_| VoteError::ProvingFailed)?;
+            votes.push(Vote {
+                ciphertexts: statement.ciphertexts,
+                nullifier: statement.nullifier,
+                proof,
+            });
+            randomized_key = Some(statement.randomized_key);
+        }
         Ok(Self {
             round_id: round.id(),
-            fields: VoteFields {
-                question_number: choice.question_number,
-                option_index: choice.option_index,
-                nullifier: statement.nullifier,
-                randomized_key: statement.randomized_key,
-            },
-            proof,
+            randomized_key: randomized_key.expect("a round has a question"),
+            votes,
             randomizer,
         })
     }
 
-    /// For the wallet's own storage, between proving and signing. Holds the vote's mask.
+    fn unsigned_ballot(&self) -> Ballot {
+        Ballot {
+            round_id: self.round_id,
+            randomized_key: self.randomized_key.clone(),
+            votes: self.votes.clone(),
+            signature: [0; 64],
+        }
+    }
+
+    /// For the wallet's own storage, between proving and signing: the ballot with an empty
+    /// signature, then the randomizer of its signing key.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = self.round_id.to_repr().to_vec();
-        bytes.extend(self.fields.question_number.to_le_bytes());
-        bytes.extend(self.fields.option_index.to_le_bytes());
-        bytes.extend(self.fields.nullifier.to_repr());
-        bytes.extend(self.fields.randomized_key.to_bytes());
-        bytes.extend(self.proof.as_bytes());
+        let mut bytes = self.unsigned_ballot().to_bytes();
         bytes.extend(self.randomizer.to_repr());
         bytes
     }
 
     /// Reads what [`Self::to_bytes`] wrote.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let bytes: &[u8; STORED_BALLOT_SIZE] = bytes.try_into().ok()?;
-        let field = |at: usize| -> [u8; 32] { bytes[at..at + 32].try_into().expect("32 bytes") };
-        let number = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+        let (unsigned, randomizer) = bytes.split_last_chunk::<32>()?;
+        let Ballot {
+            round_id,
+            randomized_key,
+            votes,
+            signature,
+        } = Ballot::from_bytes(unsigned).ok()?;
         Some(Self {
-            round_id: Option::from(pallas::Base::from_repr(field(0)))?,
-            fields: VoteFields {
-                question_number: number(32),
-                option_index: number(36),
-                nullifier: Option::from(pallas::Base::from_repr(field(40)))?,
-                randomized_key: RandomizedKey::from_bytes(field(72)).ok()?,
-            },
-            proof: NameVoteProof::try_from(&bytes[104..104 + PROOF_SIZE]).ok()?,
-            randomizer: Option::from(pallas::Scalar::from_repr(field(104 + PROOF_SIZE)))?,
+            round_id,
+            randomized_key,
+            votes,
+            randomizer: Option::from(pallas::Scalar::from_repr(*randomizer))
+                .filter(|_| signature == [0; 64])?,
         })
     }
 
-    pub fn nullifier(&self) -> pallas::Base {
-        self.fields.nullifier
+    /// One for each question, the round's first question first.
+    pub fn nullifiers(&self) -> Vec<pallas::Base> {
+        self.votes.iter().map(|vote| vote.nullifier).collect()
     }
 
     pub fn signing_request(&self) -> SigningRequest {
         SigningRequest {
-            message: message_to_sign(self.round_id, &self.fields),
+            message: message_to_sign(self.round_id, &self.randomized_key, &self.votes),
             randomizer: self.randomizer,
         }
     }
 
     /// `signature` answers [`Self::signing_request`].
     pub fn into_ballot(self, signature: [u8; 64]) -> Result<Ballot, VoteError> {
-        let message = message_to_sign(self.round_id, &self.fields);
-        let verification_key = self.fields.randomized_key.as_verification_key();
-        verification_key
+        let message = message_to_sign(self.round_id, &self.randomized_key, &self.votes);
+        self.randomized_key
+            .as_verification_key()
             .verify(&message, &Signature::<SpendAuth>::from(signature))
             .map_err(|_| VoteError::InvalidSignature)?;
         Ok(Ballot {
-            round_id: self.round_id,
-            fields: self.fields,
-            proof: self.proof,
             signature,
+            ..self.unsigned_ballot()
         })
-    }
-}
-
-const STORED_BALLOT_SIZE: usize = 32 + 4 + 4 + 32 + 32 + PROOF_SIZE + 32;
-
-fn answer_error(error: AnswerError) -> VoteError {
-    match error {
-        AnswerError::NoSuchOption => VoteError::NoSuchOption,
-        _ => VoteError::NoSuchQuestion,
     }
 }
 
@@ -179,7 +189,7 @@ impl fmt::Debug for ProvenBallot {
 #[non_exhaustive]
 pub enum VoteError {
     ListDoesNotMatchRound,
-    NoSuchQuestion,
+    WrongAnswerCount,
     NoSuchOption,
     EntryNotOwned,
     ProvingFailed,
@@ -190,7 +200,7 @@ impl fmt::Display for VoteError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::ListDoesNotMatchRound => "the round was made for another voter list",
-            Self::NoSuchQuestion => "the round has no question with that number",
+            Self::WrongAnswerCount => "there is not one answer for each question of the round",
             Self::NoSuchOption => "the question has no option with that number",
             Self::EntryNotOwned => "the entry is not one of this wallet's",
             Self::ProvingFailed => "the proof could not be made",

@@ -62,6 +62,7 @@ impl Poll {
             account_id: account_id.into(),
             network: Network::Main,
             round: self.round.clone(),
+            ea_pk: self.server.ea_pk(),
             viewing_key: wallet.viewing_key(),
         };
         RoundExecutor::new(
