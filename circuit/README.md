@@ -80,25 +80,28 @@ poll_id (Q n)   = hash with label ZNS_Name_Vote_Id over (round ID, n)     n star
 
 Each question has its own `poll_id`, so an entry has one nullifier per question.
 
-**A ballot** (`ballot`) is one vote on one question: 5,284 bytes.
+**A ballot** (`ballot`) is one entry's votes in a round: one vote for each question, the round's
+first question first. A skipped question has a vote too, for no option, so nobody can tell which
+questions an entry skipped. A ballot for a round of three questions is 15,584 bytes.
 
 | Field | Bytes |
 |---|---|
 | Round ID | 32 |
-| Question number | 4 |
-| Ciphertexts | 8 × 64 |
-| Nullifier, `rk` | 32 + 32 |
-| Proof | 4,608 |
+| `rk` | 32 |
+| Each vote: ciphertexts, nullifier, proof | 8 × 64 + 32 + 4,608 |
 | Signature | 64 |
 
-A ciphertext is `c1` then `c2`, each a compressed point, as vote-sdk writes one. Neither is the
-identity.
+The number of votes is not written: the length says it. A ciphertext is `c1` then `c2`, each a
+compressed point, as vote-sdk writes one. Neither is the identity.
 
-The signature covers everything in the ballot but the proof and itself.
+Every vote is proven with the ballot's one `rk`, so a vote from another ballot does not fit. The
+one signature, under `rk`, covers the round, `rk` and every vote's ciphertexts and nullifier in
+order. It does not cover the proofs.
 
-`Ballot::check` is the whole check a voting server runs. It takes the round's `ea_pk`, which is
-not part of the round ID: a chain makes the key after it has created the round. It returns the
-nullifier, and refusing one the round has already counted is the server's job.
+`Ballot::check` is the whole check a voting server runs. It refuses a ballot that does not have
+exactly one vote for each question. It takes the round's `ea_pk`, which is not part of the round
+ID: a chain makes the key after it has created the round. It returns every vote's nullifier.
+Refusing the whole ballot if the round has already counted one of them is the server's job.
 
 ## Size and speed
 

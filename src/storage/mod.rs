@@ -12,7 +12,7 @@ use crate::backend::pasta_curves::{group::ff::PrimeField, pallas};
 use rusqlite::{named_params, Connection, OptionalExtension};
 use zns_voting_circuit::name_vote::{VoterTreePath, VOTER_TREE_DEPTH};
 
-use crate::{eligibility::OwnedVoter, round_plan::Decision, vote::Choice, voting_server::Refusal};
+use crate::{eligibility::OwnedVoter, round_plan::Decision, voting_server::Refusal};
 
 /// Everything the SDK remembers, in one SQLite file beside the wallet's own.
 ///
@@ -72,8 +72,11 @@ pub(crate) enum BallotStage {
 #[derive(Clone, Debug)]
 pub(crate) struct StoredBallot {
     pub(crate) ballot_id: i64,
-    pub(crate) choice: Choice,
-    pub(crate) nullifier: pallas::Base,
+    /// The entry whose votes the ballot holds.
+    pub(crate) entry_number: u32,
+    /// The nullifier of its first vote. A server counts all of a ballot's votes or none, so one
+    /// nullifier tells whether the ballot was counted.
+    pub(crate) first_nullifier: pallas::Base,
     pub(crate) stage: BallotStage,
     pub(crate) refusal: Option<Refusal>,
 }
@@ -205,52 +208,66 @@ impl RoundStore<'_> {
         Ok(intents)
     }
 
-    /// Saves all the decisions or none. A decision that disagrees with a vote already handed to
-    /// the server is refused. Ballots not yet handed over that it changes are dropped, to be
-    /// proven again.
+    /// Saves all the decisions or none.
+    ///
+    /// A ballot holds an answer to every question. So once one of the account's ballots has been
+    /// handed to the server, a decision that changes any answer is refused: the account's other
+    /// entries would vote differently. Before that, a changed answer drops every ballot not yet
+    /// handed over, to be proven again: a ballot is one signed envelope.
     pub(crate) fn save_intents(&self, intents: &[(u32, Decision)]) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
         let mut connection = self.db.connection();
         let transaction = connection.transaction()?;
+        let choice_of = |decision: &Decision| match decision {
+            Decision::Choice(option_index) => Some(*option_index),
+            Decision::Skipped => None,
+        };
+        let mut first_changed_question = None;
         for (question_number, decision) in intents {
-            let choice = match decision {
-                Decision::Choice(option_index) => Some(*option_index),
-                Decision::Skipped => None,
-            };
-            let disagreeing_ballots = |handed_over: bool| -> Result<Vec<i64>, rusqlite::Error> {
-                let comparison = if handed_over { ">=" } else { "<" };
-                let mut statement = transaction.prepare(&format!(
-                    "SELECT ballot_id FROM ballot
+            let saved: Option<Option<u32>> = transaction
+                .query_row(
+                    "SELECT choice FROM ballot_intent
                      WHERE round_id = :round_id AND account_id = :account_id
-                       AND question_number = :question_number
-                       AND stage {comparison} :sending
-                       AND stage != :refused
-                       AND (:choice IS NULL OR option_index != :choice)"
-                ))?;
-                let rows = statement.query_map(
+                       AND question_number = :question_number",
                     named_params! {
                         ":round_id": round_id,
                         ":account_id": account_id,
                         ":question_number": question_number,
-                        ":sending": BallotStage::Sending as i64,
-                        ":refused": BallotStage::Refused as i64,
-                        ":choice": choice,
                     },
                     |row| row.get(0),
-                )?;
-                rows.collect()
-            };
-            if !disagreeing_ballots(true)?.is_empty() {
-                return Err(StorageError::IntentConflictsWithSentVote {
-                    question_number: *question_number,
-                });
+                )
+                .optional()?;
+            if saved != Some(choice_of(decision)) {
+                first_changed_question.get_or_insert(*question_number);
             }
-            for ballot_id in disagreeing_ballots(false)? {
-                transaction.execute(
-                    "DELETE FROM ballot WHERE ballot_id = :ballot_id",
-                    named_params! { ":ballot_id": ballot_id },
-                )?;
+        }
+        if let Some(question_number) = first_changed_question {
+            let handed_over: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM ballot
+                 WHERE round_id = :round_id AND account_id = :account_id
+                   AND stage >= :sending AND stage != :refused",
+                named_params! {
+                    ":round_id": round_id,
+                    ":account_id": account_id,
+                    ":sending": BallotStage::Sending as i64,
+                    ":refused": BallotStage::Refused as i64,
+                },
+                |row| row.get(0),
+            )?;
+            if handed_over > 0 {
+                return Err(StorageError::IntentConflictsWithSentVote { question_number });
             }
+            transaction.execute(
+                "DELETE FROM ballot
+                 WHERE round_id = :round_id AND account_id = :account_id AND stage < :sending",
+                named_params! {
+                    ":round_id": round_id,
+                    ":account_id": account_id,
+                    ":sending": BallotStage::Sending as i64,
+                },
+            )?;
+        }
+        for (question_number, decision) in intents {
             transaction.execute(
                 "INSERT OR REPLACE INTO ballot_intent (round_id, account_id, question_number, choice)
                  VALUES (:round_id, :account_id, :question_number, :choice)",
@@ -258,7 +275,7 @@ impl RoundStore<'_> {
                     ":round_id": round_id,
                     ":account_id": account_id,
                     ":question_number": question_number,
-                    ":choice": choice,
+                    ":choice": choice_of(decision),
                 },
             )?;
         }
@@ -269,29 +286,35 @@ impl RoundStore<'_> {
         let (round_id, account_id) = self.scope();
         let connection = self.db.connection();
         let mut statement = connection.prepare(
-            "SELECT ballot_id, entry_number, question_number, option_index, nullifier, stage, refusal
+            "SELECT ballot_id, entry_number, first_nullifier, stage, refusal
              FROM ballot
              WHERE round_id = :round_id AND account_id = :account_id ORDER BY ballot_id",
         )?;
         let rows = statement.query_map(
             named_params! { ":round_id": round_id, ":account_id": account_id },
             |row| {
-                let choice = Choice {
-                    entry_number: row.get(1)?,
-                    question_number: row.get(2)?,
-                    option_index: row.get(3)?,
-                };
-                Ok((row.get(0)?, choice, row.get(4)?, row.get(5)?, row.get(6)?))
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
             },
         )?;
         let mut ballots = Vec::new();
         for row in rows {
-            let (ballot_id, choice, nullifier, stage, refusal): (_, _, Vec<u8>, _, Option<i64>) =
-                row?;
+            let (ballot_id, entry_number, nullifier, stage, refusal): (
+                _,
+                _,
+                Vec<u8>,
+                _,
+                Option<i64>,
+            ) = row?;
             ballots.push(StoredBallot {
                 ballot_id,
-                choice,
-                nullifier: read_field_element(&nullifier)?,
+                entry_number,
+                first_nullifier: read_field_element(&nullifier)?,
                 stage: read_stage(stage)?,
                 refusal: refusal.map(read_refusal),
             });
@@ -302,22 +325,20 @@ impl RoundStore<'_> {
     pub(crate) fn save_proven_ballot(
         &self,
         proven_ballot: &[u8],
-        choice: Choice,
-        nullifier: pallas::Base,
+        entry_number: u32,
+        first_nullifier: pallas::Base,
     ) -> Result<(), StorageError> {
         let (round_id, account_id) = self.scope();
         self.db.connection().execute(
-            "INSERT INTO ballot (round_id, account_id, entry_number, question_number, option_index,
-                                 nullifier, stage, proven_ballot)
-             VALUES (:round_id, :account_id, :entry_number, :question_number, :option_index,
-                     :nullifier, :stage, :proven_ballot)",
+            "INSERT INTO ballot (round_id, account_id, entry_number, first_nullifier, stage,
+                                 proven_ballot)
+             VALUES (:round_id, :account_id, :entry_number, :first_nullifier, :stage,
+                     :proven_ballot)",
             named_params! {
                 ":round_id": round_id,
                 ":account_id": account_id,
-                ":entry_number": choice.entry_number,
-                ":question_number": choice.question_number,
-                ":option_index": choice.option_index,
-                ":nullifier": nullifier.to_repr(),
+                ":entry_number": entry_number,
+                ":first_nullifier": first_nullifier.to_repr(),
                 ":stage": BallotStage::Proven as i64,
                 ":proven_ballot": proven_ballot,
             },

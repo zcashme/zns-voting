@@ -10,7 +10,7 @@ use crate::{
     eligibility::{owned_voters, OwnedVoter},
     round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan},
     storage::{BallotStage, RoundStore, StorageError, VotingDb},
-    vote::{Choice, ProvenBallot, SigningRequest, VoteError},
+    vote::{ProvenBallot, SigningRequest, VoteError},
     voting_server::{Refusal, ServerUnreachable, Submission, VotingServer},
 };
 
@@ -102,7 +102,7 @@ impl<S: VotingServer> RoundExecutor<S> {
 
     /// Saves all the decisions or none, and returns the new plan.
     ///
-    /// A decision can change until a vote for its question has been handed to the server.
+    /// A decision can change until one of the account's ballots has been handed to the server.
     pub fn set_ballot_intents(&self, intents: &[BallotIntent]) -> Result<RoundPlan, VotingError> {
         let round = &self.binding.round;
         let mut decisions = Vec::new();
@@ -146,7 +146,7 @@ impl<S: VotingServer> RoundExecutor<S> {
                 return Err(VotingError::NoSuchBallotAwaitingSignature);
             }
             let ballot = self.proven_ballot(*ballot_id)?.into_ballot(*signature)?;
-            signed_ballots.push((*ballot_id, ballot.to_bytes().to_vec()));
+            signed_ballots.push((*ballot_id, ballot.to_bytes()));
         }
         self.store().save_signed_ballots(&signed_ballots)?;
         self.plan()
@@ -161,10 +161,7 @@ impl<S: VotingServer> RoundExecutor<S> {
     pub(crate) async fn run_step(&self, step: NextStep, host: RoundHostContext) -> StepOutcome {
         let outcome = match step {
             NextStep::LoadVoterList => self.load_voter_list().await,
-            NextStep::ProveBallot {
-                entry_number,
-                question_number,
-            } => self.prove_ballot(entry_number, question_number, host),
+            NextStep::ProveBallot { entry_number } => self.prove_ballot(entry_number, host),
             NextStep::SubmitBallot { ballot_id } => self.submit_ballot(ballot_id, host).await,
             NextStep::ConfirmBallot { ballot_id } => self.confirm_ballot(ballot_id, host).await,
         };
@@ -198,32 +195,36 @@ impl<S: VotingServer> RoundExecutor<S> {
     fn prove_ballot(
         &self,
         entry_number: u32,
-        question_number: u32,
         host: RoundHostContext,
     ) -> Result<StepOutcome, StepFailure> {
         if self.has_ended(host) {
             return Ok(StepOutcome::RoundEnded);
         }
         let store = self.store();
-        let Some(Decision::Choice(option_index)) = store.intents()?.remove(&question_number) else {
+        let intents = store.intents()?;
+        let question_numbers = 1..=self.binding.round.questions().len() as u32;
+        let answers: Option<Vec<Option<u32>>> = question_numbers
+            .map(|question_number| match intents.get(&question_number)? {
+                Decision::Choice(option_index) => Some(Some(*option_index)),
+                Decision::Skipped => Some(None),
+            })
+            .collect();
+        let Some(answers) = answers else {
             return Ok(StepOutcome::Done);
-        };
-        let choice = Choice {
-            entry_number,
-            question_number,
-            option_index,
         };
         let proven_ballot = ProvenBallot::prove(
             &self.binding.viewing_key,
             &store.owned_voters()?,
             &self.binding.round,
             &self.binding.ea_pk,
-            choice,
+            entry_number,
+            &answers,
             &self.proving_key,
             UnwrapErr(SysRng),
         )
         .map_err(VotingError::Vote)?;
-        store.save_proven_ballot(&proven_ballot.to_bytes(), choice, proven_ballot.nullifier())?;
+        let first_nullifier = proven_ballot.nullifiers()[0];
+        store.save_proven_ballot(&proven_ballot.to_bytes(), entry_number, first_nullifier)?;
         Ok(StepOutcome::Done)
     }
 
@@ -252,8 +253,8 @@ impl<S: VotingServer> RoundExecutor<S> {
         })
     }
 
-    /// A ballot was handed over and no answer was saved. If the server counted it, that is the
-    /// answer. If not, it is safe to hand over again: a second copy would only be refused.
+    /// A ballot was handed over and no answer was saved. A server counts all of a ballot's votes
+    /// or none, so if it counted the first, that is the answer. If not, it is safe to hand over again: a second copy would only be refused.
     async fn confirm_ballot(
         &self,
         ballot_id: i64,
@@ -261,7 +262,7 @@ impl<S: VotingServer> RoundExecutor<S> {
     ) -> Result<StepOutcome, StepFailure> {
         let ballots = self.store().ballots()?;
         let ballot = ballots.iter().find(|ballot| ballot.ballot_id == ballot_id);
-        let nullifier = ballot.ok_or(StorageError::Corrupt)?.nullifier;
+        let nullifier = ballot.ok_or(StorageError::Corrupt)?.first_nullifier;
         if self.server.is_counted(self.round_id, nullifier).await? {
             self.store()
                 .save_stage(ballot_id, BallotStage::Counted, None)?;

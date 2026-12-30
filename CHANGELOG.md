@@ -5,9 +5,9 @@
 First version. Not audited.
 
 - `zns-voting-circuit`: the name-vote proof, rounds and their poll IDs, ballots, and the
-  check a voting server runs on them. A ballot is one entry's answer to one question, encrypted
-  to the round's key: the proof shows it is for at most one option, and a server counts by adding
-  ciphertexts, as Valar's vote-sdk does.
+  check a voting server runs on them. A ballot is one entry's votes in a round, one for every
+  question under one signature. Each answer is encrypted to the round's key: the proof shows it
+  is for at most one option, and a server counts by adding ciphertexts, as Valar's vote-sdk does.
 - `zns-voter-list`: the voter tree over an ordered list of unified addresses, and its root. An
   entry is told apart by its number, its place in the list. Names are not part of it.
 - `zns-voting`: the wallet SDK. A round session that owns every step from answers to counted

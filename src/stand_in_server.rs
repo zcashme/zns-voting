@@ -1,5 +1,6 @@
 //! A voting server that runs in memory, for tests and examples. It does what a chain must do
-//! with a ballot: check it, refuse it after the round's end, refuse a used nullifier, count.
+//! with a ballot: check it, refuse it after the round's end, refuse one with a used nullifier,
+//! count all of its votes or none.
 //!
 //! It counts as vote-sdk does: it adds the ciphertexts of each option and opens only the sums.
 //! Unlike a chain, it holds the whole secret key of the round itself.
@@ -49,12 +50,12 @@ impl EncryptedTotal {
         self.c2 += ciphertext.c2();
     }
 
-    /// The number of votes, which is at most `vote_count`.
-    fn open(&self, ea_sk: &pallas::Scalar, vote_count: u64) -> u64 {
+    /// The number of votes, which is at most one for each counted ballot.
+    fn open(&self, ea_sk: &pallas::Scalar, ballot_count: u64) -> u64 {
         let votes_times_generator = self.c2 - self.c1 * ea_sk;
         let generator = pallas::Point::from(elgamal::generator());
         let mut multiple = pallas::Point::identity();
-        for votes in 0..=vote_count {
+        for votes in 0..=ballot_count {
             if multiple == votes_times_generator {
                 return votes;
             }
@@ -73,6 +74,7 @@ struct State {
     /// For each question, the total of each of its options.
     totals: Vec<Vec<EncryptedTotal>>,
     received_ballot_count: usize,
+    counted_ballot_count: u64,
     voter_list_request_count: usize,
 }
 
@@ -132,8 +134,7 @@ impl StandInServer {
     /// For each question, how many votes each option has. Opens the sums, never a ballot.
     pub fn totals(&self) -> Vec<Vec<u64>> {
         let state = self.state();
-        let vote_count = state.counted_nullifiers.len() as u64;
-        let open = |total: &EncryptedTotal| total.open(&self.ea_sk, vote_count);
+        let open = |total: &EncryptedTotal| total.open(&self.ea_sk, state.counted_ballot_count);
         let totals = state.totals.iter();
         totals
             .map(|options| options.iter().map(open).collect())
@@ -167,17 +168,22 @@ impl StandInServer {
         if state.now_seconds >= self.round.setup().end_time {
             return Submission::Refused(Refusal::RoundEnded);
         }
-        let Ok(nullifier) = ballot.check(&self.round, &self.ea_pk, &self.verifying_key) else {
+        let Ok(nullifiers) = ballot.check(&self.round, &self.ea_pk, &self.verifying_key) else {
             return Submission::Refused(Refusal::Invalid);
         };
-        let nullifier = nullifier.to_repr();
-        if !state.counted_nullifiers.insert(nullifier) {
+        // All of a ballot's votes count or none does.
+        let nullifiers: Vec<[u8; 32]> = nullifiers.iter().map(PrimeField::to_repr).collect();
+        let is_used = |nullifier: &[u8; 32]| state.counted_nullifiers.contains(nullifier);
+        if nullifiers.iter().any(is_used) {
             return Submission::Refused(Refusal::NullifierUsed);
         }
-        // A question with fewer options than a vote has ciphertexts leaves the last ones out.
-        let totals = &mut state.totals[ballot.fields.question_number as usize - 1];
-        for (total, ciphertext) in totals.iter_mut().zip(&ballot.fields.ciphertexts) {
-            total.add(ciphertext);
+        state.counted_nullifiers.extend(nullifiers);
+        state.counted_ballot_count += 1;
+        for (totals, vote) in state.totals.iter_mut().zip(&ballot.votes) {
+            // A question with fewer options than a vote has ciphertexts leaves the last ones out.
+            for (total, ciphertext) in totals.iter_mut().zip(&vote.ciphertexts) {
+                total.add(ciphertext);
+            }
         }
         Submission::Counted
     }
