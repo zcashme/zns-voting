@@ -3,128 +3,46 @@
 use std::{
     future::Future,
     sync::{Arc, OnceLock},
-    task::{self, Context, Wake},
-    thread,
+    task::{Context, Poll, Wake, Waker},
+    thread::{self, Thread},
 };
-use zns_voting::backend::spend_auth_randomizer;
 
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
-use zns_voting::backend::orchard::{
-    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
-    Address,
-};
-use zns_voting::backend::pasta_curves::{
-    group::{Curve, Group, GroupEncoding},
-    pallas,
-};
 use zns_voting::{
-    elgamal::{self, Ciphertext, EaPk},
-    poll::{Question, Round, RoundSetup, VoteOption, MAX_OPTIONS},
+    backend::{
+        orchard::{
+            keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+            Address,
+        },
+        spend_auth_randomizer,
+    },
+    poll::{Question, Round, RoundSetup, VoteOption},
+    round_driver::{RoundDrivePolicy, RoundDriver, RoundQuiescence, RunControl},
+    round_executor::{RoundBinding, RoundExecutor, RoundHostContext},
+    round_plan::{BallotIntent, Decision},
+    stand_in_server::StandInServer,
+    storage::VotingDb,
     vote::SigningRequest,
     voter_list::{Network, VoterTree},
-    NameVoteProvingKey, NameVoteVerifyingKey,
+    NameVoteProvingKey,
 };
 
-pub fn proving_key() -> &'static NameVoteProvingKey {
-    static KEY: OnceLock<NameVoteProvingKey> = OnceLock::new();
-    KEY.get_or_init(NameVoteProvingKey::build)
-}
+const NOW: u64 = 1_700_000_000;
 
-pub fn verifying_key() -> &'static NameVoteVerifyingKey {
-    static KEY: OnceLock<NameVoteVerifyingKey> = OnceLock::new();
-    KEY.get_or_init(NameVoteVerifyingKey::build)
-}
+pub type App = RoundExecutor<Arc<StandInServer>>;
 
-/// The secret behind [`ea_pk`], for tests with no server. A real round has no one who knows it.
-pub const EA_SK: u64 = 13;
-
-pub fn ea_pk() -> EaPk {
-    let point = pallas::Point::from(elgamal::generator()) * pallas::Scalar::from(EA_SK);
-    EaPk::from_bytes(point.to_affine().to_bytes()).unwrap()
-}
-
-/// The option the ciphertexts are a vote for, opened with [`EA_SK`]. Nothing if for none.
-pub fn decrypted_option(ciphertexts: &[Ciphertext; MAX_OPTIONS]) -> Option<u32> {
-    let generator = pallas::Point::from(elgamal::generator());
-    let mut options = Vec::new();
-    for (index, ciphertext) in ciphertexts.iter().enumerate() {
-        let opened = ciphertext.c2() - ciphertext.c1() * pallas::Scalar::from(EA_SK);
-        assert!(opened == generator || opened == pallas::Point::identity());
-        if opened == generator {
-            options.push(index as u32);
-        }
-    }
-    assert!(options.len() <= 1, "a vote for {options:?}");
-    options.first().copied()
-}
-
-pub fn system_rng() -> UnwrapErr<SysRng> {
+pub fn rng() -> UnwrapErr<SysRng> {
     UnwrapErr(SysRng)
 }
 
-/// A wallet whose keys come from one byte, so every test gets the same ones.
-pub struct Wallet {
-    spending_key: SpendingKey,
+pub fn proving_key() -> Arc<NameVoteProvingKey> {
+    static KEY: OnceLock<Arc<NameVoteProvingKey>> = OnceLock::new();
+    KEY.get_or_init(|| Arc::new(NameVoteProvingKey::build()))
+        .clone()
 }
 
-impl Wallet {
-    pub fn new(seed: u8) -> Self {
-        let spending_key = SpendingKey::from_bytes([seed; 32]).unwrap();
-        Self { spending_key }
-    }
-
-    pub fn viewing_key(&self) -> FullViewingKey {
-        (&self.spending_key).into()
-    }
-
-    pub fn address(&self, index: u32) -> Address {
-        self.viewing_key().address_at(index, Scope::External)
-    }
-
-    pub fn change_address(&self) -> Address {
-        self.viewing_key().address_at(0u32, Scope::Internal)
-    }
-
-    /// What a wallet, or its hardware device, does with a signing request.
-    pub fn sign(&self, request: &SigningRequest) -> [u8; 64] {
-        let signing_key = SpendAuthorizingKey::from(&self.spending_key)
-            .randomize(&spend_auth_randomizer(&request.randomizer));
-        (&signing_key.sign(system_rng(), &request.message)).into()
-    }
-}
-
-pub fn unified_address(network: Network, receivers: Vec<Receiver>) -> String {
-    let items = receivers.into_iter().map(Uitem::Data).collect();
-    unified::Address::try_from_items(Revision::R0, items)
-        .unwrap()
-        .encode(&network)
-}
-
-/// A mainnet unified address with only this Orchard address in it.
-pub fn orchard_unified_address(address: &Address) -> String {
-    let orchard_part = Receiver::Orchard(address.to_raw_address_bytes());
-    unified_address(Network::Main, vec![orchard_part])
-}
-
-/// Runs a future to its end on this thread. The SDK needs no runtime of its own.
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    struct ThreadWaker(thread::Thread);
-    impl Wake for ThreadWaker {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Arc::new(ThreadWaker(thread::current())).into();
-    let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            task::Poll::Ready(output) => return output,
-            task::Poll::Pending => thread::park(),
-        }
-    }
-}
+pub struct Wallet(SpendingKey);
 
 pub fn alice() -> Wallet {
     Wallet::new(1)
@@ -134,60 +52,169 @@ pub fn bob() -> Wallet {
     Wallet::new(2)
 }
 
+pub fn mallory() -> Wallet {
+    Wallet::new(9)
+}
+
+impl Wallet {
+    fn new(seed: u8) -> Self {
+        Self(SpendingKey::from_bytes([seed; 32]).unwrap())
+    }
+
+    pub fn viewing_key(&self) -> FullViewingKey {
+        (&self.0).into()
+    }
+
+    pub fn address(&self) -> Address {
+        self.viewing_key().address_at(0u32, Scope::External)
+    }
+
+    fn change_address(&self) -> Address {
+        self.viewing_key().address_at(0u32, Scope::Internal)
+    }
+
+    pub fn sign(&self, request: &SigningRequest) -> [u8; 64] {
+        let key = SpendAuthorizingKey::from(&self.0)
+            .randomize(&spend_auth_randomizer(&request.randomizer));
+        (&key.sign(rng(), &request.message)).into()
+    }
+}
+
 pub fn voter_tree(addresses: &[Address]) -> VoterTree {
-    VoterTree::new(Network::Main, addresses.iter().map(orchard_unified_address)).unwrap()
+    VoterTree::new(Network::Main, unified_addresses(addresses)).unwrap()
 }
 
-/// The entries of the example list, each called after the name it stands for.
-pub const ALICE: u32 = 0;
-pub const ALICE2: u32 = 1;
-pub const BOB: u32 = 2;
-pub const CAROL: u32 = 3;
-pub const DAVE: u32 = 4;
-pub const ERIN: u32 = 5;
-pub const NOT_ON_THE_LIST: u32 = 6;
-
-/// Alice has `ALICE` and `ALICE2` at one address and `CAROL` at a change address. Bob has `BOB`.
-pub fn example_addresses() -> Vec<Address> {
-    let others = Wallet::new(3);
-    vec![
-        alice().address(7),
-        alice().address(7),
-        bob().address(0),
-        alice().change_address(),
-        others.address(0),
-        others.address(1),
-    ]
-}
-
-pub fn example_voter_tree() -> VoterTree {
-    voter_tree(&example_addresses())
-}
-
-pub fn example_round(voter_tree: &VoterTree) -> Round {
-    let setup = RoundSetup {
-        chain_id: "zns-vote-1".into(),
-        creation_height: 1_200,
-        snapshot_height: 3_250_000,
-        snapshot_block_hash: [0xab; 32],
-        voter_list_root: voter_tree.root(),
-        end_time: 1_800_000_000,
-        title: "December vote".into(),
-        description: String::new(),
-        discussion_url: String::new(),
+fn unified_addresses(addresses: &[Address]) -> Vec<String> {
+    let encode = |address: &Address| {
+        let receiver = Receiver::Orchard(address.to_raw_address_bytes());
+        unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
+            .unwrap()
+            .encode(&Network::Main)
     };
-    let question = |title: &str, labels: &[&str]| {
-        let options = labels
-            .iter()
-            .map(|label| VoteOption::new(label, "").unwrap());
-        Question::new(title, "", "", options.collect()).unwrap()
-    };
-    let questions = vec![
-        question("Fund project X?", &["Support", "Oppose"]),
-        question("Adopt the proposal?", &["Support", "Oppose", "Abstain"]),
-        question("Pick a logo", &["A", "B", "C", "D"]),
-    ];
-    Round::new(setup, questions).unwrap()
+    addresses.iter().map(encode).collect()
 }
 
-pub mod rounds;
+pub struct Election {
+    pub tree: VoterTree,
+    pub round: Round,
+    pub server: Arc<StandInServer>,
+}
+
+impl Election {
+    pub fn new() -> Self {
+        Self::created_at(1_200)
+    }
+
+    pub fn created_at(creation_height: u64) -> Self {
+        let addresses = [
+            alice().address(),
+            alice().address(),
+            bob().address(),
+            alice().change_address(),
+        ];
+        let tree = voter_tree(&addresses);
+        let question = |title: &str, labels: &[&str]| {
+            let options = labels.iter().map(|label| VoteOption::new(label, ""));
+            Question::new(title, "", "", options.map(Result::unwrap).collect()).unwrap()
+        };
+        let setup = RoundSetup {
+            chain_id: "zns-vote-1".into(),
+            creation_height,
+            snapshot_height: 3_250_000,
+            snapshot_block_hash: [0xab; 32],
+            voter_list_root: tree.root(),
+            end_time: NOW + 1,
+            title: "December vote".into(),
+            description: String::new(),
+            discussion_url: String::new(),
+        };
+        let questions = vec![
+            question("Fund project X?", &["Support", "Oppose"]),
+            question("Adopt the proposal?", &["Support", "Oppose", "Abstain"]),
+            question("Pick a logo", &["A", "B", "C", "D"]),
+        ];
+        let round = Round::new(setup, questions).unwrap();
+        let server = StandInServer::new(round.clone(), unified_addresses(&addresses));
+        server.set_time(NOW);
+        Self {
+            tree,
+            round,
+            server: Arc::new(server),
+        }
+    }
+
+    pub fn open_app(&self, wallet: &Wallet, database: VotingDb) -> App {
+        let binding = RoundBinding {
+            account_id: "account".into(),
+            network: Network::Main,
+            round: self.round.clone(),
+            ea_pk: self.server.ea_pk(),
+            viewing_key: wallet.viewing_key(),
+        };
+        RoundExecutor::new(
+            Arc::new(database),
+            self.server.clone(),
+            binding,
+            proving_key(),
+        )
+        .unwrap()
+    }
+
+    pub fn new_app(&self, wallet: &Wallet) -> App {
+        self.open_app(wallet, VotingDb::open_in_memory().unwrap())
+    }
+}
+
+pub fn answer(app: &App, answers: [Option<u32>; 3]) {
+    let intents = (1..).zip(answers).map(|(question_number, answer)| {
+        let decision = answer.map_or(Decision::Skipped, Decision::Choice);
+        BallotIntent {
+            question_number,
+            decision,
+        }
+    });
+    app.set_ballot_intents(&intents.collect::<Vec<_>>())
+        .unwrap();
+}
+
+pub fn run(app: &App, max_dispatches: usize) -> RoundQuiescence {
+    let host = || RoundHostContext { now_seconds: NOW };
+    let driver = RoundDriver::new(app).with_policy(RoundDrivePolicy { max_dispatches });
+    block_on(driver.run(&host, &RunControl::default(), &|_| {})).quiescence
+}
+
+pub fn sign(app: &App, wallet: &Wallet) {
+    let requests = app.signing_requests().unwrap();
+    let signatures = requests
+        .iter()
+        .map(|waiting| (waiting.ballot_id, wallet.sign(&waiting.request)));
+    app.provide_signatures(&signatures.collect::<Vec<_>>())
+        .unwrap();
+}
+
+pub fn vote(app: &App, wallet: &Wallet, answers: [Option<u32>; 3]) -> RoundQuiescence {
+    answer(app, answers);
+    assert!(matches!(
+        run(app, 100),
+        RoundQuiescence::NeedsSignatures { .. }
+    ));
+    sign(app, wallet);
+    run(app, 100)
+}
+
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    struct ThreadWaker(Thread);
+    impl Wake for ThreadWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut Context::from_waker(&waker)) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => thread::park(),
+        }
+    }
+}

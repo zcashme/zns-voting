@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 use tempfile::NamedTempFile;
-use voter_list_tool::{Error, LeftOut, Registry, VoterList};
+use voter_list_tool::{Registry, VoterList};
 use zcash_address::unified::{self, Encoding, Fvk, Receiver, Revision, Ufvk, Uitem};
 use zns_verify::{name_note_rseed, Memo, NameNote, PrevCmx};
 use zns_voter_list::{
@@ -14,7 +14,6 @@ use zns_voter_list::{
 
 pub const BIRTHDAY: u32 = 100;
 
-/// The columns the tool reads, as `zcash_client_sqlite` declares them.
 const TABLES: &str = "
     CREATE TABLE accounts (id INTEGER PRIMARY KEY, ufvk TEXT);
     CREATE TABLE blocks (height INTEGER PRIMARY KEY, hash BLOB NOT NULL);
@@ -56,7 +55,6 @@ pub fn address_of(owner: u8) -> String {
     )
 }
 
-/// A note in the registry's wallet: its row, and its commitment in hex.
 #[derive(Clone, Debug)]
 pub struct Received {
     id: i64,
@@ -64,11 +62,8 @@ pub struct Received {
 }
 
 pub enum Send<'a> {
-    /// A note with this value and an empty memo.
     Plain(u64),
-    /// A Name Note with this memo.
     Name(&'a str),
-    /// An ordinary note with this memo typed into it.
     Typed(&'a str),
 }
 
@@ -83,7 +78,6 @@ pub struct Wallet {
 }
 
 impl Wallet {
-    /// A wallet that watches the registry, with nothing received yet.
     pub fn empty() -> Self {
         let file = NamedTempFile::new().unwrap();
         let connection = Connection::open(file.path()).unwrap();
@@ -114,7 +108,6 @@ impl Wallet {
         }
     }
 
-    /// The same, after the registry's first block made this many anchors.
     pub fn with_anchors<const N: usize>() -> (Self, [Received; N]) {
         let mut wallet = Self::empty();
         let anchors = wallet.send(BIRTHDAY, &[], [(); N].map(|()| ANCHOR));
@@ -130,7 +123,6 @@ impl Wallet {
         self.send_at(height, self.transactions + 1, spent, notes)
     }
 
-    /// Adds a transaction at this place in its block.
     pub fn send_at<const N: usize>(
         &mut self,
         height: u32,
@@ -214,24 +206,15 @@ impl Wallet {
         }
     }
 
-    pub fn execute(&self, sql: &str) {
-        self.connection.execute(sql, ()).unwrap();
-    }
-
-    pub fn list_at(&self, height: u32) -> Result<(VoterList, Vec<LeftOut>), Error> {
+    pub fn list_at(&self, height: u32) -> VoterList {
         let registry = Registry {
             network: Network::Main,
             viewing_key: &self.registry_key,
             birthday: BIRTHDAY,
         };
-        VoterList::from_wallet(self.file.path(), &registry, height)
-    }
-
-    /// The list's addresses at this block, when no name is left out.
-    pub fn addresses_at(&self, height: u32) -> Vec<String> {
-        let (list, left_out) = self.list_at(height).unwrap();
+        let (list, left_out) = VoterList::from_wallet(self.file.path(), &registry, height).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
-        list.addresses
+        list
     }
 }
 
@@ -239,7 +222,6 @@ pub fn claim(name: &str, address: &str) -> String {
     format!("ZNS:claim:{name}:{address}:none:{}", "0".repeat(64))
 }
 
-/// Any other action, after this note.
 pub fn then(action: &str, name: &str, address: &str, previous: &Received) -> String {
     format!("ZNS:{action}:{name}:{address}:none:{}", previous.commitment)
 }

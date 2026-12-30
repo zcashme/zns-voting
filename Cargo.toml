@@ -33,6 +33,7 @@ stand-in-server = []
 [dev-dependencies]
 zns-voting = { path = ".", default-features = false, features = ["stand-in-server"] }
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+tempfile = "3"
 zcash_address = { version = "0.15", default-features = false }
 
 [[example]]

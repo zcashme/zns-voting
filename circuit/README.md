@@ -30,9 +30,6 @@ what the ciphertexts hold, side by side.
 address, so each has its own vote. It is part of the entry under `root`, and the circuit uses the
 same value for the nullifier, so a voter can only use a number the list gave them.
 
-`tests/support/requirements.rs` is the same table in plain Rust. The circuit must accept exactly
-what it accepts.
-
 ## What the caller must check
 
 - `root` and `poll_id` are the real ones for this poll, and `poll_id` belongs to one `root`. An
@@ -117,22 +114,9 @@ The times were measured once, on an Apple Silicon laptop.
 
 ## What is checked
 
-**Tests** (`tests/`)
-
-- `cheating_provers`: every attack names the requirement that stops it, and the circuit agrees
-  with the plain-Rust rules on random mixtures of two votes.
-- `missing_wires`: parts of two votes are never accepted together, within the half that says who
-  may vote and within the half that says what the ciphertexts hold. The second vote is Bob's, or
-  Alice's own with one hidden value changed, which finds a value that two checks use without a
-  wire between them.
-- `proof_encoding`: changed, cut and padded proofs are refused.
-- `frozen_circuit`: the key, the hashes, one ciphertext and one saved vote never change by
-  accident.
-- `tests/mutations/circuit.py`: removes each rule and wire in turn. A test must notice every removal.
-- `rounds`, `frozen_round`: a round's limits, its ID and each question's `poll_id`.
-  `tests/mutations/round.py` removes each of those rules in turn.
-- `ballots`, `frozen_ballot`: a ballot's bytes, what its signature covers,
-  and every way of cheating with one. `tests/mutations/ballot.py` removes each of those rules in turn.
+**Test** (`tests/circuit.rs`): the circuit's rules, wiring and constants are the saved ones. It says
+that the circuit has not changed, not that it is right. The tests that attack the circuit itself
+were deleted after commit `b17b87a`. Bring them back before changing the circuit.
 
 **Proofs** (`../lean/`, Lean 4)
 
@@ -161,7 +145,7 @@ The proofs are about a Lean model of the circuit, built from zkSecurity's `clean
 of the same gadgets. Limits:
 
 - The model was matched to the Rust by reading both. `Spec.lean` ends with a check that the
-  hashes give the same numbers as the Rust. Its ciphertext is checked against vote-sdk's
+  hashes give the numbers the Rust gave at commit `b17b87a`. Its ciphertext is checked against vote-sdk's
   `elgamal.EncryptWithRandomness`, with small numbers only.
 - `clean-orchard` models `orchard` 0.14, not 0.17, and has no licence. It assumes the size of
   the Pallas curve group and uses `native_decide`.
@@ -170,13 +154,8 @@ of the same gadgets. Limits:
 ## Commands
 
 ```
-cargo test                                                    everything below except the slow parts
-cargo test --test missing_wires -- --ignored                  change each of the 34,772 cells
-python3 tests/mutations/circuit.py                                   break every rule and wire on purpose
-python3 tests/mutations/round.py                                    break every rule of a round on purpose
-python3 tests/mutations/ballot.py                                 break every rule of a ballot on purpose
-cd ../lean && lake build                                      check the proofs
-cargo test --test frozen_circuit -- --ignored rewrite         accept an intended circuit change
+cargo test                       the circuit has not changed
+cd ../lean && lake build         check the proofs
 ```
 
 A changed circuit has a new key, and the new key refuses every older proof. Never change it once

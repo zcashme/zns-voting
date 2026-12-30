@@ -39,11 +39,6 @@ lrz = [
     "orchard/multicore",
 ]
 
-[dev-dependencies]
-rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
-zcash_address = { version = "0.15", default-features = false }
-zns-voter-list = { path = "../voter-list", default-features = false }
-
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "deny"

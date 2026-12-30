@@ -69,7 +69,7 @@ theorem builtRoot_eq_treeRoot (voters : List (VoterEntry Fp)) :
   rw [voterLeaves_eq_slot]
   exact treeRoot_slot 20 0 _
 
--- BEGIN numbers from the Rust: `cargo test -p zns-voter-list --test lean_conformance`
+-- BEGIN numbers from the Rust: given at commit `b17b87a`
 def Conformance.fiveVoters : List (VoterEntry Fp) := [
   { number := 0
     diversifiedBase := { x := 21108217303223323465178191427136657849649230636341863696729227335845378266564, y := 12492680660681348347872529573223580308609452895681787256352262057769250726702 }

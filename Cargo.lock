@@ -3205,6 +3205,7 @@ name = "voter-list-tool"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3213,6 +3214,7 @@ dependencies = [
  "zcash_address 0.15.1",
  "zns-verify",
  "zns-voter-list",
+ "zns-voting",
 ]
 
 [[package]]
@@ -4710,7 +4712,6 @@ dependencies = [
 name = "zns-voter-list"
 version = "0.1.0"
 dependencies = [
- "rand 0.10.5",
  "zcash_address 0.15.1",
  "zcash_protocol 0.12.1",
  "zns-voting-circuit",
@@ -4722,6 +4723,7 @@ version = "0.1.0"
 dependencies = [
  "rand 0.10.5",
  "rusqlite",
+ "tempfile",
  "zcash_address 0.15.1",
  "zcash_voting",
  "zns-voter-list",
@@ -4741,9 +4743,7 @@ dependencies = [
  "rand 0.10.5",
  "sinsemilla",
  "voting-crypto-deps",
- "zcash_address 0.15.1",
  "zip32 0.3.0",
- "zns-voter-list",
 ]
 
 [[package]]
