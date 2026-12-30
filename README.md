@@ -12,6 +12,7 @@ vote.
 |---|---|---|
 | `zns-voting` | `.` | The wallet SDK. A wallet records answers, signs when asked and calls run; the SDK owns every step in between. |
 | `zns-voter-list` | `voter-list/` | Turns an ordered list of unified addresses into the voter tree and its root. |
+| `voter-list-tool` | `voter-list-tool/` | A command that makes the voter list of every live name at one block, from a wallet database that watches the ZNS registry. |
 | `zns-voting-circuit` | `circuit/` | The Halo 2 proof that a vote comes from the owner of an entry on the list, plus rounds, ballots and the one check a voting server runs on them. |
 
 ## Architecture

@@ -1,0 +1,32 @@
+[package]
+name = "voter-list-tool"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+description = "Makes the voter list of every live Zcash name at one block, from a wallet database"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zcashme/zns-voting"
+readme = "README.md"
+publish = false
+
+[dependencies]
+hex = "0.4"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zcash_address = { version = "0.15", default-features = false }
+zns-verify = "0.4"
+zns-voter-list = { path = "../voter-list", default-features = false }
+
+[features]
+default = ["zakura"]
+zakura = ["zns-voter-list/zakura"]
+lrz = ["zns-voter-list/lrz"]
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"

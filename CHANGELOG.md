@@ -10,6 +10,8 @@ First version. Not audited.
   is for at most one option, and a server counts by adding ciphertexts, as Valar's vote-sdk does.
 - `zns-voter-list`: the voter tree over an ordered list of unified addresses, and its root. An
   entry is told apart by its number, its place in the list. Names are not part of it.
+- `voter-list-tool`: makes the voter list of every live name at one block, with its root, from a
+  `zcash_client_sqlite` wallet database that watches the ZNS registry.
 - `zns-voting`: the wallet SDK. A round session that owns every step from answers to counted
   votes, with saved state in SQLite, and a stand-in voting server for tests and examples.
 - Lean proofs of what the circuit accepts and what that guarantees, the rules for encrypted

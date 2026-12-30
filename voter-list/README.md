@@ -23,11 +23,12 @@ payments, not about owning the address.
 
 ## What the list's builder must do
 
-This crate knows nothing about names. Whoever builds the list must:
+This crate knows nothing about names. [`voter-list-tool`](../voter-list-tool/README.md) does, and
+builds the list. Whoever builds one must:
 
 - give every live name one entry, and only one. A name listed twice gets two votes, and nothing
   here can notice.
-- leave expired names out.
+- leave released names out. An expired name stays until the registry releases it.
 - use an order that anyone can repeat, such as sorting by name, so that others get the same root.
 
 Building the tree for a million voters takes about 70 seconds.
