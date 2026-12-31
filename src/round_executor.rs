@@ -8,6 +8,7 @@ use zns_voting_circuit::{elgamal::EaPk, name_vote::NameVoteProvingKey, poll::Rou
 
 use crate::{
     eligibility::{owned_voters, OwnedVoter},
+    round_auth::is_signed_by_any,
     round_driver::RoundQuiescence,
     round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan},
     storage::{BallotStage, RoundStore, StorageError, VotingDb},
@@ -22,6 +23,8 @@ pub struct RoundBinding {
     pub round: Round,
     pub ea_pk: EaPk,
     pub viewing_key: FullViewingKey,
+    pub signature: [u8; 64],
+    pub trusted_keys: Vec<[u8; 32]>,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +48,16 @@ impl<S: VotingServer> RoundExecutor<S> {
         binding: RoundBinding,
         proving_key: Arc<NameVoteProvingKey>,
     ) -> Result<Self, VotingError> {
+        let RoundBinding {
+            round,
+            ea_pk,
+            signature,
+            trusted_keys,
+            ..
+        } = &binding;
+        if !is_signed_by_any(trusted_keys, round, ea_pk, signature) {
+            return Err(VotingError::RoundNotSigned);
+        }
         let executor = Self {
             database,
             server,
@@ -238,6 +251,7 @@ impl<S> fmt::Debug for RoundExecutor<S> {
 pub enum VotingError {
     Storage(StorageError),
     Vote(VoteError),
+    RoundNotSigned,
     NoSuchAnswer,
     NoSuchBallotAwaitingSignature,
 }
@@ -259,6 +273,9 @@ impl fmt::Display for VotingError {
         match self {
             Self::Storage(error) => error.fmt(formatter),
             Self::Vote(error) => error.fmt(formatter),
+            Self::RoundNotSigned => {
+                formatter.write_str("no trusted key signed this round and its `ea_pk`")
+            }
             Self::NoSuchAnswer => formatter.write_str("the round has no such question or option"),
             Self::NoSuchBallotAwaitingSignature => {
                 formatter.write_str("no ballot with that number is waiting for a signature")

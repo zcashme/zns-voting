@@ -3204,6 +3204,7 @@ dependencies = [
 name = "voter-list-tool"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "hex",
  "rand 0.10.5",
  "rusqlite",
@@ -4721,6 +4722,7 @@ dependencies = [
 name = "zns-voting"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "rand 0.10.5",
  "rusqlite",
  "tempfile",
