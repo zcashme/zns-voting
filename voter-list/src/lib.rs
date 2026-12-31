@@ -1,4 +1,4 @@
-pub mod backend;
+pub use zns_voting_circuit::backend;
 mod orchard_part;
 mod voter_tree;
 

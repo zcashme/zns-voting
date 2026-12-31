@@ -2,7 +2,10 @@
 
 use std::{
     future::Future,
-    sync::{Arc, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
     task::{Context, Poll, Wake, Waker},
     thread::{self, Thread},
 };
@@ -18,8 +21,8 @@ use zns_voting::{
         spend_auth_randomizer,
     },
     poll::{Question, Round, RoundSetup, VoteOption},
-    round_driver::{RoundDrivePolicy, RoundDriver, RoundQuiescence, RunControl},
-    round_executor::{RoundBinding, RoundExecutor, RoundHostContext},
+    round_driver::RoundQuiescence,
+    round_executor::{RoundBinding, RoundExecutor},
     round_plan::{BallotIntent, Decision},
     stand_in_server::StandInServer,
     storage::VotingDb,
@@ -177,10 +180,13 @@ pub fn answer(app: &App, answers: [Option<u32>; 3]) {
         .unwrap();
 }
 
-pub fn run(app: &App, max_dispatches: usize) -> RoundQuiescence {
-    let host = || RoundHostContext { now_seconds: NOW };
-    let driver = RoundDriver::new(app).with_policy(RoundDrivePolicy { max_dispatches });
-    block_on(driver.run(&host, &RunControl::default(), &|_| {})).quiescence
+pub fn run(app: &App) -> RoundQuiescence {
+    block_on(app.run(|| NOW, &AtomicBool::new(false), |_| {}))
+}
+
+pub fn run_one_step(app: &App) -> RoundQuiescence {
+    let cancel = AtomicBool::new(false);
+    block_on(app.run(|| NOW, &cancel, |_| cancel.store(true, Ordering::SeqCst)))
 }
 
 pub fn sign(app: &App, wallet: &Wallet) {
@@ -194,12 +200,9 @@ pub fn sign(app: &App, wallet: &Wallet) {
 
 pub fn vote(app: &App, wallet: &Wallet, answers: [Option<u32>; 3]) -> RoundQuiescence {
     answer(app, answers);
-    assert!(matches!(
-        run(app, 100),
-        RoundQuiescence::NeedsSignatures { .. }
-    ));
+    assert!(matches!(run(app), RoundQuiescence::NeedsSignatures { .. }));
     sign(app, wallet);
-    run(app, 100)
+    run(app)
 }
 
 pub fn block_on<F: Future>(future: F) -> F::Output {

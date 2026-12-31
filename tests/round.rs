@@ -34,10 +34,10 @@ fn an_app_killed_after_every_step_votes_once() {
     loop {
         starts += 1;
         assert!(starts < 20, "the round never finishes");
-        match run(&start(), 1) {
+        match run_one_step(&start()) {
             RoundQuiescence::NoWorkLeft => break,
             RoundQuiescence::NeedsSignatures { .. } => sign(&start(), &alice()),
-            RoundQuiescence::PassBudgetExhausted => {}
+            RoundQuiescence::Cancelled => {}
             other => panic!("{other:?}"),
         }
     }
@@ -58,7 +58,7 @@ fn a_ballot_whose_reply_is_lost_is_not_sent_twice() {
     assert!(matches!(end, RoundQuiescence::ServerUnreachable));
     assert_eq!(election.server.received_ballot_count(), 1);
 
-    assert!(matches!(run(&app, 100), RoundQuiescence::NoWorkLeft));
+    assert!(matches!(run(&app), RoundQuiescence::NoWorkLeft));
     assert_eq!(election.server.received_ballot_count(), 3);
     assert_eq!(
         election.server.totals(),

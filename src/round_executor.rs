@@ -8,10 +8,11 @@ use zns_voting_circuit::{elgamal::EaPk, name_vote::NameVoteProvingKey, poll::Rou
 
 use crate::{
     eligibility::{owned_voters, OwnedVoter},
+    round_driver::RoundQuiescence,
     round_plan::{plan_round, BallotIntent, Decision, NextStep, RoundPlan},
     storage::{BallotStage, RoundStore, StorageError, VotingDb},
     vote::{ProvenBallot, SigningRequest, VoteError},
-    voting_server::{Refusal, ServerUnreachable, Submission, VotingServer},
+    voting_server::{Refusal, Submission, VotingServer},
 };
 
 #[derive(Clone, Debug)]
@@ -23,23 +24,10 @@ pub struct RoundBinding {
     pub viewing_key: FullViewingKey,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundHostContext {
-    pub now_seconds: u64,
-}
-
 #[derive(Clone, Debug)]
 pub struct BallotSigningRequest {
     pub ballot_id: i64,
     pub request: SigningRequest,
-}
-
-#[derive(Debug)]
-pub(crate) enum StepOutcome {
-    Done,
-    RoundEnded,
-    ServerUnreachable,
-    Failed(VotingError),
 }
 
 pub struct RoundExecutor<S> {
@@ -67,14 +55,6 @@ impl<S: VotingServer> RoundExecutor<S> {
         let viewing_key = executor.binding.viewing_key.to_bytes();
         executor.store().bind_viewing_key(&viewing_key)?;
         Ok(executor)
-    }
-
-    pub fn binding(&self) -> &RoundBinding {
-        &self.binding
-    }
-
-    pub fn server(&self) -> &S {
-        &self.server
     }
 
     fn store(&self) -> RoundStore<'_> {
@@ -140,25 +120,29 @@ impl<S: VotingServer> RoundExecutor<S> {
         Ok(ProvenBallot::from_bytes(&bytes).ok_or(StorageError::Corrupt)?)
     }
 
-    pub(crate) async fn run_step(&self, step: NextStep, host: RoundHostContext) -> StepOutcome {
-        let outcome = match step {
+    pub(crate) async fn run_step(
+        &self,
+        step: NextStep,
+        now_seconds: u64,
+    ) -> Result<(), RoundQuiescence> {
+        match step {
             NextStep::LoadVoterList => self.load_voter_list().await,
-            NextStep::ProveBallot { entry_number } => self.prove_ballot(entry_number, host),
-            NextStep::SubmitBallot { ballot_id } => self.submit_ballot(ballot_id, host).await,
-            NextStep::ConfirmBallot { ballot_id } => self.confirm_ballot(ballot_id, host).await,
-        };
-        outcome.unwrap_or_else(|failure| match failure {
-            StepFailure::ServerUnreachable => StepOutcome::ServerUnreachable,
-            StepFailure::Voting(error) => StepOutcome::Failed(error),
-        })
+            NextStep::ProveBallot { entry_number } => self.prove_ballot(entry_number, now_seconds),
+            NextStep::SubmitBallot { ballot_id } => {
+                self.submit_ballot(ballot_id, now_seconds).await
+            }
+            NextStep::ConfirmBallot { ballot_id } => {
+                self.confirm_ballot(ballot_id, now_seconds).await
+            }
+        }
     }
 
-    async fn load_voter_list(&self) -> Result<StepOutcome, StepFailure> {
+    async fn load_voter_list(&self) -> Result<(), RoundQuiescence> {
         let unified_addresses = self.server.voter_list(self.round_id).await?;
         let owned_voters = self.owned_voters_on(&unified_addresses);
         self.store()
             .save_voter_list_outcome(owned_voters.as_deref())?;
-        Ok(StepOutcome::Done)
+        Ok(())
     }
 
     fn owned_voters_on(&self, unified_addresses: &[String]) -> Option<Vec<OwnedVoter>> {
@@ -169,17 +153,13 @@ impl<S: VotingServer> RoundExecutor<S> {
         Some(owned_voters(&self.binding.viewing_key, &voter_tree))
     }
 
-    fn has_ended(&self, host: RoundHostContext) -> bool {
-        host.now_seconds >= self.binding.round.setup().end_time
+    fn has_ended(&self, now_seconds: u64) -> bool {
+        now_seconds >= self.binding.round.setup().end_time
     }
 
-    fn prove_ballot(
-        &self,
-        entry_number: u32,
-        host: RoundHostContext,
-    ) -> Result<StepOutcome, StepFailure> {
-        if self.has_ended(host) {
-            return Ok(StepOutcome::RoundEnded);
+    fn prove_ballot(&self, entry_number: u32, now_seconds: u64) -> Result<(), RoundQuiescence> {
+        if self.has_ended(now_seconds) {
+            return Err(RoundQuiescence::RoundEnded);
         }
         let store = self.store();
         let intents = store.intents()?;
@@ -191,7 +171,7 @@ impl<S: VotingServer> RoundExecutor<S> {
             })
             .collect();
         let Some(answers) = answers else {
-            return Ok(StepOutcome::Done);
+            return Ok(());
         };
         let proven_ballot = ProvenBallot::prove(
             &self.binding.viewing_key,
@@ -206,16 +186,12 @@ impl<S: VotingServer> RoundExecutor<S> {
         .map_err(VotingError::Vote)?;
         let first_nullifier = proven_ballot.nullifiers()[0];
         store.save_proven_ballot(&proven_ballot.to_bytes(), entry_number, first_nullifier)?;
-        Ok(StepOutcome::Done)
+        Ok(())
     }
 
-    async fn submit_ballot(
-        &self,
-        ballot_id: i64,
-        host: RoundHostContext,
-    ) -> Result<StepOutcome, StepFailure> {
-        if self.has_ended(host) {
-            return Ok(StepOutcome::RoundEnded);
+    async fn submit_ballot(&self, ballot_id: i64, now_seconds: u64) -> Result<(), RoundQuiescence> {
+        if self.has_ended(now_seconds) {
+            return Err(RoundQuiescence::RoundEnded);
         }
         let store = self.store();
         let signed_ballot = store
@@ -228,49 +204,32 @@ impl<S: VotingServer> RoundExecutor<S> {
             Submission::Refused(refusal) => (BallotStage::Refused, Some(refusal)),
         };
         self.store().save_stage(ballot_id, stage, refusal)?;
-        Ok(match refusal {
-            Some(Refusal::RoundEnded) => StepOutcome::RoundEnded,
-            _ => StepOutcome::Done,
-        })
+        match refusal {
+            Some(Refusal::RoundEnded) => Err(RoundQuiescence::RoundEnded),
+            _ => Ok(()),
+        }
     }
 
     async fn confirm_ballot(
         &self,
         ballot_id: i64,
-        host: RoundHostContext,
-    ) -> Result<StepOutcome, StepFailure> {
+        now_seconds: u64,
+    ) -> Result<(), RoundQuiescence> {
         let ballots = self.store().ballots()?;
         let ballot = ballots.iter().find(|ballot| ballot.ballot_id == ballot_id);
         let nullifier = ballot.ok_or(StorageError::Corrupt)?.first_nullifier;
         if self.server.is_counted(self.round_id, nullifier).await? {
             self.store()
                 .save_stage(ballot_id, BallotStage::Counted, None)?;
-            return Ok(StepOutcome::Done);
+            return Ok(());
         }
-        self.submit_ballot(ballot_id, host).await
+        self.submit_ballot(ballot_id, now_seconds).await
     }
 }
 
 impl<S> fmt::Debug for RoundExecutor<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "RoundExecutor({})", self.binding.account_id)
-    }
-}
-
-enum StepFailure {
-    ServerUnreachable,
-    Voting(VotingError),
-}
-
-impl From<ServerUnreachable> for StepFailure {
-    fn from(_: ServerUnreachable) -> Self {
-        Self::ServerUnreachable
-    }
-}
-
-impl<E: Into<VotingError>> From<E> for StepFailure {
-    fn from(error: E) -> Self {
-        Self::Voting(error.into())
     }
 }
 

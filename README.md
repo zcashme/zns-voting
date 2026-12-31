@@ -35,7 +35,7 @@ Read [`circuit/`](circuit/README.md) for the exact rules and what is formally pr
 | `VotingServer` | The trait your wallet implements to reach the voting server |
 | `RoundExecutor::new` | Ties one account to one round. Check first that the round and its key `ea_pk` are real |
 | `set_ballot_intents` | Saves answers and skips. They can change until the first ballot is sent |
-| `RoundDriver::run` | Does everything it can, then says why it stopped. Safe to call again after a crash |
+| `run` | Does everything it can, then says why it stopped. Safe to call again after a crash |
 | `signing_requests` | What to sign, one for each ballot. The spending key stays in your wallet |
 | `provide_signatures` | Takes the signatures. Call `run` again to send the ballots |
 
