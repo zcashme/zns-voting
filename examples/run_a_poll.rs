@@ -1,6 +1,6 @@
 use std::{
     future::Future,
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
     task::{self, Context, Wake},
     thread,
 };
@@ -13,8 +13,8 @@ use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
     stand_in_server::StandInServer,
     voter_list::{Network, VoterTree},
-    BallotIntent, Decision, NameVoteProvingKey, RoundBinding, RoundDriver, RoundExecutor,
-    RoundHostContext, RoundQuiescence, RunControl, VotingDb,
+    BallotIntent, Decision, NameVoteProvingKey, RoundBinding, RoundExecutor, RoundQuiescence,
+    VotingDb,
 };
 
 const NOW: u64 = 1_700_000_000;
@@ -175,8 +175,7 @@ fn main() {
 }
 
 fn run(app: &RoundExecutor<Arc<StandInServer>>) -> RoundQuiescence {
-    let host = || RoundHostContext { now_seconds: NOW };
-    block_on(RoundDriver::new(app).run(&host, &RunControl::default(), &|_| {})).quiescence
+    block_on(app.run(|| NOW, &AtomicBool::new(false), |_| {}))
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {

@@ -3,7 +3,7 @@ mod support;
 use std::{
     future::Future,
     pin::pin,
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
     task::{Context, Poll, Waker},
 };
 
@@ -19,8 +19,8 @@ use zns_voter_list::{
 };
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
-    round_driver::{RoundDriver, RoundQuiescence, RunControl},
-    round_executor::{RoundBinding, RoundExecutor, RoundHostContext},
+    round_driver::RoundQuiescence,
+    round_executor::{RoundBinding, RoundExecutor},
     stand_in_server::StandInServer,
     BallotIntent, Decision, NameVoteProvingKey, VotingDb,
 };
@@ -96,12 +96,10 @@ fn names_in_a_wallet_database_vote_in_a_round() {
 }
 
 fn run(app: &RoundExecutor<Arc<StandInServer>>) -> RoundQuiescence {
-    let host = || RoundHostContext { now_seconds: 0 };
-    let control = RunControl::default();
-    let driver = RoundDriver::new(app);
-    let mut run = pin!(driver.run(&host, &control, &|_| {}));
+    let cancel = AtomicBool::new(false);
+    let mut run = pin!(app.run(|| 0, &cancel, |_| {}));
     match run.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(report) => report.quiescence,
+        Poll::Ready(quiescence) => quiescence,
         Poll::Pending => panic!("the stand-in server never waits"),
     }
 }
