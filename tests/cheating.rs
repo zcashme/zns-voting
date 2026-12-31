@@ -1,5 +1,8 @@
 mod support;
 
+use std::sync::Arc;
+
+use ed25519_dalek::SigningKey;
 use support::*;
 use zns_voting::{
     backend::pasta_curves::{group::ff::Field, pallas},
@@ -9,6 +12,7 @@ use zns_voting::{
     vote::SigningRequest,
     voter_list::VoterTree,
     voting_server::{Refusal, Submission, VotingServer},
+    RoundBinding, RoundExecutor, VotingDb, VotingError,
 };
 use zns_voting_circuit::name_vote::{HiddenVote, NameVoteWitness};
 
@@ -163,4 +167,36 @@ fn a_ballot_fits_one_round_and_has_one_vote_for_each_question() {
         later.refuses(&signed(changed, &alice(), randomizer));
     }
     later.counts(&ballot);
+}
+
+#[test]
+fn a_wallet_refuses_a_round_its_organiser_did_not_sign() {
+    let election = Election::new();
+    let open = |binding: RoundBinding| {
+        let database = Arc::new(VotingDb::open_in_memory().unwrap());
+        RoundExecutor::new(database, election.server.clone(), binding, proving_key())
+    };
+    let signed = election.binding(&alice());
+
+    let another_key = Election::new().server.ea_pk();
+    let mut setup = election.round.setup().clone();
+    setup.voter_list_root = voter_tree(&[alice().address(), mallory().address()]).root();
+    let another_list = Round::new(setup, election.round.questions().to_vec()).unwrap();
+    let stranger = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
+
+    let changes: [&dyn Fn(&mut RoundBinding); 4] = [
+        &|binding| binding.ea_pk = another_key,
+        &|binding| binding.round = another_list.clone(),
+        &|binding| binding.trusted_keys = vec![stranger],
+        &|binding| binding.trusted_keys = vec![],
+    ];
+    for change in changes {
+        let mut changed = signed.clone();
+        change(&mut changed);
+        assert!(matches!(open(changed), Err(VotingError::RoundNotSigned)));
+    }
+
+    let mut with_two_keys = signed;
+    with_two_keys.trusted_keys.insert(0, stranger);
+    open(with_two_keys).unwrap();
 }

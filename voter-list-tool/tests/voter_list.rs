@@ -7,6 +7,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+use ed25519_dalek::{Signer, SigningKey};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use support::*;
 use zns_voter_list::{
@@ -19,6 +20,7 @@ use zns_voter_list::{
 };
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
+    round_auth::round_message_to_sign,
     round_driver::RoundQuiescence,
     round_executor::{RoundBinding, RoundExecutor},
     stand_in_server::StandInServer,
@@ -60,12 +62,16 @@ fn names_in_a_wallet_database_vote_in_a_round() {
     let question = Question::new("Fund project X?", "", "", options.to_vec()).unwrap();
     let round = Round::new(setup, vec![question]).unwrap();
     let server = Arc::new(StandInServer::new(round.clone(), list.addresses));
+    let organiser = SigningKey::from_bytes(&[7; 32]);
+    let message = round_message_to_sign(&round, &server.ea_pk());
     let binding = RoundBinding {
         account_id: "account".into(),
         network: Network::Main,
         round,
         ea_pk: server.ea_pk(),
         viewing_key: viewing_key(1),
+        signature: organiser.sign(&message).to_bytes(),
+        trusted_keys: vec![organiser.verifying_key().to_bytes()],
     };
     let app = RoundExecutor::new(
         Arc::new(VotingDb::open_in_memory().unwrap()),

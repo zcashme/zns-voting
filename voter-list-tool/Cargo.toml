@@ -25,6 +25,7 @@ zakura = ["zns-voter-list/zakura"]
 lrz = ["zns-voter-list/lrz"]
 
 [dev-dependencies]
+ed25519-dalek = "2"
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 tempfile = "3"
 zns-voting = { path = "..", default-features = false, features = ["stand-in-server"] }

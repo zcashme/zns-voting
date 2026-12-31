@@ -6,11 +6,13 @@ use std::{
 };
 use zns_voting::backend::spend_auth_randomizer;
 
+use ed25519_dalek::{Signer, SigningKey};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
 use zns_voting::backend::orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
 use zns_voting::{
     poll::{Question, Round, RoundSetup, VoteOption},
+    round_message_to_sign,
     stand_in_server::StandInServer,
     voter_list::{Network, VoterTree},
     BallotIntent, Decision, NameVoteProvingKey, RoundBinding, RoundExecutor, RoundQuiescence,
@@ -105,6 +107,10 @@ fn main() {
     let server = StandInServer::new(round.clone(), voter_list);
     server.set_time(NOW);
     let server = Arc::new(server);
+    let organiser = SigningKey::from_bytes(&[7; 32]);
+    let trusted_keys = vec![organiser.verifying_key().to_bytes()];
+    let message = round_message_to_sign(&round, &server.ea_pk());
+    let signature = organiser.sign(&message).to_bytes();
     let proving_key = Arc::new(NameVoteProvingKey::build());
 
     let ballots = [
@@ -125,6 +131,8 @@ fn main() {
                 round: round.clone(),
                 ea_pk: server.ea_pk(),
                 viewing_key: wallet.viewing_key(),
+                signature,
+                trusted_keys: trusted_keys.clone(),
             };
             let database = Arc::new(VotingDb::open(&database_file).unwrap());
             RoundExecutor::new(database, server.clone(), binding, proving_key.clone()).unwrap()

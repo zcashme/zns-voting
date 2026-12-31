@@ -10,6 +10,7 @@ use std::{
     thread::{self, Thread},
 };
 
+use ed25519_dalek::{Signer, SigningKey};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
 use zns_voting::{
@@ -21,6 +22,7 @@ use zns_voting::{
         spend_auth_randomizer,
     },
     poll::{Question, Round, RoundSetup, VoteOption},
+    round_auth::round_message_to_sign,
     round_driver::RoundQuiescence,
     round_executor::{RoundBinding, RoundExecutor},
     round_plan::{BallotIntent, Decision},
@@ -43,6 +45,10 @@ pub fn proving_key() -> Arc<NameVoteProvingKey> {
     static KEY: OnceLock<Arc<NameVoteProvingKey>> = OnceLock::new();
     KEY.get_or_init(|| Arc::new(NameVoteProvingKey::build()))
         .clone()
+}
+
+pub fn organiser() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
 }
 
 pub struct Wallet(SpendingKey);
@@ -146,18 +152,25 @@ impl Election {
         }
     }
 
-    pub fn open_app(&self, wallet: &Wallet, database: VotingDb) -> App {
-        let binding = RoundBinding {
+    pub fn binding(&self, wallet: &Wallet) -> RoundBinding {
+        let ea_pk = self.server.ea_pk();
+        let message = round_message_to_sign(&self.round, &ea_pk);
+        RoundBinding {
             account_id: "account".into(),
             network: Network::Main,
             round: self.round.clone(),
-            ea_pk: self.server.ea_pk(),
+            ea_pk,
             viewing_key: wallet.viewing_key(),
-        };
+            signature: organiser().sign(&message).to_bytes(),
+            trusted_keys: vec![organiser().verifying_key().to_bytes()],
+        }
+    }
+
+    pub fn open_app(&self, wallet: &Wallet, database: VotingDb) -> App {
         RoundExecutor::new(
             Arc::new(database),
             self.server.clone(),
-            binding,
+            self.binding(wallet),
             proving_key(),
         )
         .unwrap()
